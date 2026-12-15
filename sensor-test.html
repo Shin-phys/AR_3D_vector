@@ -20,6 +20,7 @@
        1. センサーが取れるか（許可・回数/秒）
        2. 机に置いて 5 秒（ずれと揺らぎ → センサーだけで軌跡を描けるかの見積もり）
        3. 傾けて止める（端末の座標 → 部屋の座標の変換が合っているか）
+       3b. 持ち上げる（重力を引いた値の向き。重力こみと別に逆になっていることがある）
        4. カメラ＋矢印（位置は追わず、向きだけ合わせる AR）
        5. 位置の追跡（WebXR。iPhone の Safari には無いはず）
 
@@ -72,11 +73,22 @@
   <div class="sub mono spaced-sm" id="r3"></div>
 </div>
 
+<div class="card st-case" id="c3b">
+  <h2>3b　持ち上げて確かめる</h2>
+  <div class="sub">重力を引いた加速度の「向き」が正しいかを確かめます。止めていると 0 なので、向きの分かる動きを使います。
+    スマホを手に持って止め、「どうぞ」と出たら<b>1回だけ、素早く真上へ 20 cm ほど持ち上げて止めて</b>ください。
+    持ち上げ始めは上向きの加速度なので、最初の山が上を向けば正しく出ています。</div>
+  <button id="lift" class="spaced" disabled>始める</button>
+  <div class="sub mono spaced-sm" id="r3b"></div>
+</div>
+
 <div class="card st-case" id="c4">
   <h2>4　カメラ＋矢印</h2>
   <div class="sub">カメラの映像に、いまの加速度（重力を引いたもの）を<b>橙の矢印</b>で重ねます。
-    スマホの位置は追わず、向きだけを合わせます（矢印はいつも画面の 50 cm 先に出ます。灰色の輪は水平面）。
-    スマホを持って<b>大きな円を描くように</b>動かしてみてください。</div>
+    スマホの位置は追わず、向きだけを合わせます（矢印の根元はいつも画面の真ん中。灰色の輪は水平面）。</div>
+  <div class="sub spaced-sm"><b>やり方：</b>壁に印（紙やマグネット）を1つ貼り、50 cm〜1 m 離れてカメラを印に向けます。
+    スマホの<b>向きは変えずに</b>、印のまわりを回るように、壁と平行な円（直径 30 cm ほど、1 秒に 1 周くらい）を描きます。
+    円の中心は印なので、矢印が中心を向くなら、<b>矢印はいつも画面の中の印を指します</b>。</div>
   <div class="row tight spaced">
     <span class="sub">ならし</span>
     <select id="smooth">
@@ -116,9 +128,10 @@
   <canvas id="camCv"></canvas>
   <div class="cam-hud mono" id="camHud"></div>
   <div class="cam-bar">
-    <span class="sub cam-ask">円を描いたとき、矢印は</span>
-    <button data-ans="center">円の中心を向いた</button>
-    <button data-ans="other">中心を向かなかった</button>
+    <span class="sub cam-ask">印のまわりで円を描いたとき、矢印は</span>
+    <button data-ans="center">印を指した</button>
+    <button data-ans="out">印と反対を指した</button>
+    <button data-ans="other">どちらでもない</button>
     <button data-ans="unsure">よく分からない</button>
     <button id="camOff" class="ghost">閉じる</button>
   </div>

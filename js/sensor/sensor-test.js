@@ -13,7 +13,14 @@
 
   /* ---------- いまの値（イベントが来るたびに上書き） ---------- */
   const now = { a: null, aIG: null, rr: null, interval: null, orient: null, motionTs: [], orientTs: [], listening: false };
-  let sign = 1;      // 3 で上下が逆と分かったら −1（その端末では重力の向きが逆に出る）
+  /* ★ 符号は2つ別に持つ。★
+     signG：重力こみ（accelerationIncludingGravity）。3 で上下が逆と分かったら −1。
+            iPhone（iOS 18.7・Safari）は逆だった（2026-12-15、実機）。仕様と逆に、置くと下向きに 9.8 が出る。
+     signA：重力を引いた値（acceleration）。3b で「持ち上げた最初の向き」から決める。
+            重力こみと同じだけ逆とは限らない（ブラウザがどちらか一方だけ直している場合がある）ので、
+            3b を済ませるまでは signG と同じとみなす。 */
+  let signG = 1, signA = null;
+  const sa = () => signA === null ? signG : signA;
 
   function screenAngle() {
     if (screen.orientation && typeof screen.orientation.angle === 'number') return screen.orientation.angle;
@@ -44,11 +51,12 @@
     if (!now.orient) return null;
     const o = now.orient;
     if (now.a) {
-      const v = M.earthFromDevice({ x: sign * now.a.x, y: sign * now.a.y, z: sign * now.a.z }, o.alpha, o.beta, o.gamma);
+      const k = sa();
+      const v = M.earthFromDevice({ x: k * now.a.x, y: k * now.a.y, z: k * now.a.z }, o.alpha, o.beta, o.gamma);
       return v;
     }
     if (!now.aIG) return null;
-    const v = M.earthFromDevice({ x: sign * now.aIG.x, y: sign * now.aIG.y, z: sign * now.aIG.z }, o.alpha, o.beta, o.gamma);
+    const v = M.earthFromDevice({ x: signG * now.aIG.x, y: signG * now.aIG.y, z: signG * now.aIG.z }, o.alpha, o.beta, o.gamma);
     return { x: v.x, y: v.y, z: v.z - G };
   }
 
@@ -122,12 +130,13 @@
       $('#perm').disabled = false;
       return;
     }
-    const txt = '加速度 ' + f1(r.hz) + ' 回/秒（間隔の中央値 ' + f1(r.median) + ' ms、最大 ' + f1(r.max) + ' ms、interval=' + now.interval + '）' +
+    /* interval は仕様では ms だが、iPhone（Safari）は秒で返した（0.0167）。そのまま控えに残す */
+    const txt = '加速度 ' + f1(r.hz) + ' 回/秒（間隔の中央値 ' + f1(r.median) + ' ms、最大 ' + f1(r.max) + ' ms、interval=' + (+now.interval).toPrecision(3) + '）' +
       ' ／ 重力を引いた値 ' + (now.a ? 'あり' : 'なし') + ' ／ 回転の速さ ' + (now.rr ? 'あり' : 'なし') +
       ' ／ 向き ' + (ro ? f1(ro.hz) + ' 回/秒' : '届かない') + (now.orient ? '（α の基準：' + (now.orient.absolute ? '北' : '開いたときの向き') + '）' : '');
     $('#r1').textContent = txt;
     put('1', txt);
-    ['#still', '#tilt', '#camOn'].forEach(s => { $(s).disabled = false; });
+    ['#still', '#tilt', '#lift', '#camOn'].forEach(s => { $(s).disabled = false; });
   }
 
   /** 1 の表：いまの値 */
@@ -206,7 +215,7 @@
     const s = ang.slice().sort((a, b) => a - b);
     const med = s[s.length >> 1], p90 = s[Math.floor(s.length * 0.9)];
     const flip = med > 90;
-    sign = flip ? -1 : 1;
+    signG = flip ? -1 : 1;
     const txt = '止めた向き ' + bins.size + ' 通り ／ 真上からの角度：中央値 ' + f1(med) + '°、90% ' + f1(p90) + '°、最大 ' + f1(s[s.length - 1]) + '°' +
       (flip ? ' ／ ★上下が逆（この端末では重力が下向きに出る。以降は符号を反転）' : '');
     $('#r3').textContent = txt;
@@ -216,11 +225,46 @@
   function gauge() {
     if (now.aIG && now.orient) {
       const o = now.orient;
-      const a = M.angleFromUp(M.earthFromDevice({ x: sign * now.aIG.x, y: sign * now.aIG.y, z: sign * now.aIG.z }, o.alpha, o.beta, o.gamma));
+      const a = M.angleFromUp(M.earthFromDevice({ x: signG * now.aIG.x, y: signG * now.aIG.y, z: signG * now.aIG.z }, o.alpha, o.beta, o.gamma));
       $('#tiltNow').textContent = f1(a) + '°';
       $('#tiltGauge').className = 'tilt-gauge spaced ' + (a < 5 ? 'ok' : a > 20 ? 'bad' : '');
     }
     requestAnimationFrame(gauge);
+  }
+
+  /* ---------- 3b 持ち上げて確かめる ----------
+     重力を引いた値の符号は、止めていては分からない（0 だから）。
+     動かし始めの向きが分かっている動き＝「真上へ素早く持ち上げる」の、最初の大きな山の向きで決める。
+     部屋の座標の上下（z）だけを見るので、α（北の向き）が不確かでも決まる。 */
+  async function lift() {
+    $('#lift').disabled = true;
+    for (let i = 2; i > 0; i--) { $('#r3b').textContent = i + ' 秒後に「どうぞ」と出ます。スマホを持って止めていてください。'; await wait(1000); }
+    $('#r3b').textContent = 'どうぞ：1回だけ、素早く真上へ 20 cm ほど持ち上げて止めてください（4 秒）';
+    const zA = [], zG = [];
+    const tap = () => {
+      if (!now.orient) return;
+      const o = now.orient;
+      if (now.a) zA.push(M.earthFromDevice(now.a, o.alpha, o.beta, o.gamma).z);                         // 符号を付けない生の値
+      if (now.aIG) zG.push(signG * M.earthFromDevice(now.aIG, o.alpha, o.beta, o.gamma).z - G);         // 重力こみ（3 の符号で直す）から
+    };
+    taps.add(tap);
+    await wait(4000);
+    taps.delete(tap);
+    $('#lift').disabled = false;
+    /* 最初に 2.5 m/s² を超えた山の向き */
+    const first = list => { for (const v of list) if (Math.abs(v) > 2.5) return Math.sign(v); return 0; };
+    const fa = first(zA), fg = first(zG);
+    if (!fa) {
+      $('#r3b').innerHTML = '<span class="warn">大きな動きが見つかりませんでした。</span>もう少し素早く持ち上げてください。';
+      return;
+    }
+    signA = fa;              // 生の値の最初の山が上（+）なら仕様どおり、下（−）なら逆
+    try { localStorage.setItem(KEY + '-signA', String(signA)); } catch (e) { /* 残せなくても動く */ }
+    const txt = '持ち上げた最初の山：重力を引いた値（生）は ' + (fa > 0 ? '上向き（仕様どおり）' : '下向き（★逆。以降は反転）') +
+      ' ／ 重力こみ（3 の符号で直した値）は ' + (fg > 0 ? '上向き' : fg < 0 ? '下向き' : '山なし') +
+      (fg > 0 ? '（3 の判定と合っている）' : fg < 0 ? '（★3 の判定と合わない）' : '');
+    $('#r3b').textContent = txt;
+    put('3b', txt);
   }
 
   /* ---------- 4 カメラ＋矢印 ---------- */
@@ -275,8 +319,8 @@
     if (stream) stream.getTracks().forEach(t => t.stop());
     stream = null;
     $('#camView').classList.add('hide');
-    const ans = { center: '円の中心を向いた', other: '中心を向かなかった', unsure: 'よく分からない' }[camAnswer] || '未回答';
-    const txt = 'カメラを開いたままの加速度 ' + (r ? f1(r.hz) + ' 回/秒' : '—') + ' ／ 円を描いたときの矢印：' + ans;
+    const ans = { center: '壁の印を指した', other: 'どちらでもない', out: '印と反対を指した', unsure: 'よく分からない' }[camAnswer] || '未回答';
+    const txt = 'カメラを開いたままの加速度 ' + (r ? f1(r.hz) + ' 回/秒' : '—') + ' ／ 印のまわりで円を描いたときの矢印：' + ans;
     $('#r4').textContent = txt;
     put('4', txt);
   }
@@ -336,7 +380,7 @@
 
   /* ---------- 控え ---------- */
   function summary() {
-    const name = { 1: '1 センサー', 2: '2 静止 5 秒', 3: '3 傾けて止める', 4: '4 カメラ＋矢印', 5: '5 位置の追跡' };
+    const name = { 1: '1 センサー', 2: '2 静止 5 秒', 3: '3 傾けて止める', '3b': '3b 持ち上げる', 4: '4 カメラ＋矢印', 5: '5 位置の追跡' };
     $('#summary').textContent = [
       'センサーの確認 ' + new Date().toLocaleDateString('sv-SE'),
       'UA: ' + (dev.ua || navigator.userAgent),
@@ -348,6 +392,7 @@
   $('#perm').onclick = permit;
   $('#still').onclick = still;
   $('#tilt').onclick = tilt;
+  $('#lift').onclick = lift;
   $('#camOn').onclick = camOn;
   $('#camOff').onclick = camOff;
   document.querySelector('.cam-bar').addEventListener('click', e => {
@@ -361,11 +406,19 @@
     const t = $('#summary').textContent;
     if (navigator.clipboard) navigator.clipboard.writeText(t).then(() => { $('#copySum').textContent = 'コピーしました'; });
   };
-  $('#clearSum').onclick = () => { Object.keys(res).forEach(k => delete res[k]); save(); summary(); };
+  $('#clearSum').onclick = () => {
+    Object.keys(res).forEach(k => delete res[k]); save(); summary();
+    signG = 1; signA = null;
+    try { localStorage.removeItem(KEY + '-signA'); } catch (e) { /* 無くても動く */ }
+  };
+
+  /* 前回の判定を戻す（同じ端末・同じブラウザなら変わらない） */
+  if (res['3'] && /上下が逆/.test(res['3'])) signG = -1;
+  try { const v = localStorage.getItem(KEY + '-signA'); if (v === '1' || v === '-1') signA = +v; } catch (e) { /* 無くても動く */ }
 
   device();
   gauge();
 
   /* テスト用（tools/test/sensor.js が合成のイベントを流して確かめる） */
-  HG.sensorTest = { now: now, aEarth: aEarth, sign: () => sign };
+  HG.sensorTest = { now: now, aEarth: aEarth, signG: () => signG, signA: () => signA };
 })(window.HG = window.HG || {});

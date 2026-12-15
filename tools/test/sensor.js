@@ -38,7 +38,8 @@ function simulator() {
   }
   let n = 0;
   const gauss = () => { let u = 0; for (let i = 0; i < 6; i++) u += Math.random(); return u - 3; };
-  window.__sim = { o: { alpha: 30, beta: 20, gamma: -10 }, mode: 'still', bias: { x: 0.03, y: -0.04, z: 0 }, flip: false, noise: 0.02, t0: performance.now(), expect: null };
+  /* flipG：重力こみが逆の端末、flipA：重力を引いた値が逆の端末（別々に逆になりうる） */
+  window.__sim = { o: { alpha: 30, beta: 20, gamma: -10 }, mode: 'still', bias: { x: 0.03, y: -0.04, z: 0 }, flipG: false, flipA: false, noise: 0.02, t0: performance.now(), expect: null };
   setInterval(() => {
     const s = window.__sim, o = s.o, t = (performance.now() - s.t0) / 1000;
     let lin = { x: 0, y: 0, z: 0 };
@@ -46,15 +47,19 @@ function simulator() {
       const w = 2 * Math.PI / 1.2, R = 0.3;
       lin = { x: -w * w * R * Math.cos(w * t), y: -w * w * R * Math.sin(w * t), z: 0 };   // 中心を向く（東・北の面）
     }
+    if (s.mode === 'lift') {
+      /* 真上へ持ち上げて止める：上向き 10 m/s² を 0.15 s、そのあと下向き 10 m/s² を 0.15 s */
+      lin = { x: 0, y: 0, z: t < 0.15 ? 10 : t < 0.3 ? -10 : 0 };
+    }
     s.expect = lin;
     const b = s.bias;
     const aE = { x: lin.x + b.x + s.noise * gauss(), y: lin.y + b.y + s.noise * gauss(), z: lin.z + b.z + s.noise * gauss() };
-    const k = s.flip ? -1 : 1;
+    const kG = s.flipG ? -1 : 1, kA = s.flipA ? -1 : 1;
     const a = devFromEarth(aE, o), aIG = devFromEarth({ x: aE.x, y: aE.y, z: aE.z + G }, o);
     window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', { alpha: o.alpha, beta: o.beta, gamma: o.gamma, absolute: false }));
     window.dispatchEvent(new DeviceMotionEvent('devicemotion', {
-      acceleration: { x: k * a.x, y: k * a.y, z: k * a.z },
-      accelerationIncludingGravity: { x: k * aIG.x, y: k * aIG.y, z: k * aIG.z },
+      acceleration: { x: kA * a.x, y: kA * a.y, z: kA * a.z },
+      accelerationIncludingGravity: { x: kG * aIG.x, y: kG * aIG.y, z: kG * aIG.z },
       rotationRate: { alpha: 0, beta: 0, gamma: 0 }, interval: 16 }));
     n++;
   }, 16);
@@ -89,7 +94,7 @@ async function flow(pg, label) {
   /* 3 傾けて止める：向きを次々に変える */
   const poses = [[30, 20, -10], [0, 90, 0], [200, -40, 60], [90, 10, 80], [0, 170, 0], [300, 60, -45], [45, -120, 20], [10, 0, 0]];
   const run3 = async flip => {
-    await pg.evaluate(f => { window.__sim.flip = f; }, flip);
+    await pg.evaluate(f => { window.__sim.flipG = f; window.__sim.flipA = f; }, flip);
     await pg.click('#tilt');
     for (let i = 0; i < 12; i++) { await pg.evaluate(o => { window.__sim.o = { alpha: o[0], beta: o[1], gamma: o[2] }; }, poses[i % poses.length]); await pg.waitForTimeout(1250); }
     await pg.waitForFunction(() => /真上からの角度|止まっている/.test(document.querySelector('#r3').textContent), null, { timeout: 10000 });
@@ -100,7 +105,22 @@ async function flow(pg, label) {
   check(label + '：3 どの向きで止めても重力は真上（中央値 2° 以内）', med < 2 && !/逆/.test(r3), r3);
   await shot('3');
   const r3f = await run3(true);
-  check(label + '：3 上下が逆の端末なら「上下が逆」と言い、以降は反転して使う', /上下が逆/.test(r3f) && await pg.evaluate(() => HG.sensorTest.sign() === -1), r3f.slice(0, 80));
+  check(label + '：3 上下が逆の端末なら「上下が逆」と言い、以降は反転して使う', /上下が逆/.test(r3f) && await pg.evaluate(() => HG.sensorTest.signG() === -1), r3f.slice(0, 80));
+
+  /* 3b 持ち上げる：重力を引いた値の向きを、重力こみとは別に決める */
+  const lift = async flipA => {
+    await pg.evaluate(f => { window.__sim.flipA = f; window.__sim.mode = 'still'; window.__sim.o = { alpha: 10, beta: 70, gamma: 5 }; }, flipA);
+    await pg.click('#lift');
+    await pg.waitForTimeout(2400);
+    await pg.evaluate(() => { window.__sim.mode = 'lift'; window.__sim.t0 = performance.now(); });
+    await pg.waitForFunction(() => /最初の山|見つかりません/.test(document.querySelector('#r3b').textContent), null, { timeout: 10000 });
+    await pg.evaluate(() => { window.__sim.mode = 'still'; });
+    return { text: await pg.textContent('#r3b'), signA: await pg.evaluate(() => HG.sensorTest.signA()) };
+  };
+  const l1 = await lift(true);
+  check(label + '：3b 両方逆の端末：重力を引いた値も逆と分かる', l1.signA === -1 && /逆/.test(l1.text) && /合っている/.test(l1.text), l1.text);
+  const l2 = await lift(false);
+  check(label + '：3b 重力こみだけ逆の端末：重力を引いた値は仕様どおりと分かる', l2.signA === 1 && /仕様どおり/.test(l2.text), l2.text);
 
   /* 4 カメラ＋矢印：水平な円運動。部屋の座標の加速度が中心を向くか */
   await pg.evaluate(() => { window.__sim.mode = 'circle'; window.__sim.o = { alpha: 40, beta: 75, gamma: 5 }; });
@@ -119,17 +139,17 @@ async function flow(pg, label) {
   });
   const worst = Math.max.apply(null, ang);
   /* ずれ 0.05 と揺らぎがあるので、向心加速度 8.2 m/s² に対して 1° 前後は出る */
-  check(label + '：4 円運動の加速度（部屋の座標）が中心を向く（上下が逆の端末の体のまま）', worst < 3, '最大 ' + worst.toFixed(2) + '°');
+  check(label + '：4 円運動の加速度（部屋の座標）が中心を向く（重力こみだけ逆の端末の体）', worst < 3, '最大 ' + worst.toFixed(2) + '°');
   const hud = await pg.textContent('#camHud');
   check(label + '：4 カメラを開いたまま値が届く', /[1-9][\d.]* 回\/秒/.test(hud), hud.split('\n')[0]);
   await pg.click('[data-ans=center]');
   await shot('4');
   await pg.click('#camOff');
   const r4 = await pg.textContent('#r4');
-  check(label + '：4 閉じると結果が残る', /中心を向いた/.test(r4), r4);
+  check(label + '：4 閉じると結果が残る', /印を指した/.test(r4), r4);
 
   const sum = await pg.textContent('#summary');
-  check(label + '：結果の控えに 1〜5 がまとまる', ['1 センサー', '2 静止', '3 傾けて', '4 カメラ', '5 位置'].every(k => sum.includes(k)) && !/：未/.test(sum.split('\n').slice(3).join('\n')), '');
+  check(label + '：結果の控えに 1〜5 がまとまる', ['1 センサー', '2 静止', '3 傾けて', '3b 持ち上げる', '4 カメラ', '5 位置'].every(k => sum.includes(k)) && !/：未/.test(sum.split('\n').slice(3).join('\n')), '');
   check(label + '：エラーなし', !errs.length, errs.slice(0, 3).join(' | '));
 }
 
