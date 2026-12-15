@@ -144,13 +144,22 @@
    * @returns [{t, p, aPos, aSens, angPS（2つの加速度のなす角）, angC（センサーの加速度と、印＝原点へ向かう向きの角）,
    *            angM（センサーの加速度と、動きの真ん中＝位置の平均へ向かう向きの角）}]
    */
-  function stamps(pos, sens, h, lag) {
+  function stamps(pos, sens, h, lag, opt) {
     const out = [];
-    const P = inPlane(normal(pos));
+    /* opt {from, to}：スタンプを置く時刻の範囲（使う区間）。前後のコマは区間の外でも Δv の計算に使う
+       （区間の端のスタンプが欠けないように）。面と「動きの真ん中」は区間の中の位置で決める */
+    const from = opt && opt.from !== undefined ? opt.from : pos[0].t + h;
+    const to = opt && opt.to !== undefined ? opt.to : pos[pos.length - 1].t - h;
+    /* 面と真ん中は「使う区間」全体（opt.a〜opt.b）の位置で。スタンプの範囲（from〜to）は端が欠けるので使わない
+       （1周から端を除くと、位置の平均が円の中心から 2〜3 cm ずれ、中心へ向かう向きが 8° ずれた） */
+    const ra = opt && opt.a !== undefined ? opt.a : from, rb = opt && opt.b !== undefined ? opt.b : to;
+    const ref = pos.filter(p => p.t >= ra - 1e-9 && p.t <= rb + 1e-9);
+    const use = ref.length >= 3 ? ref : pos;
+    const P = inPlane(normal(use));
     /* 動きの真ん中（位置の平均）。手で描く円の中心は、印からずれることがある */
     const m = { x: 0, y: 0, z: 0 };
-    pos.forEach(p => { m.x += p.x / pos.length; m.y += p.y / pos.length; m.z += p.z / pos.length; });
-    for (let t = pos[0].t + h; t <= pos[pos.length - 1].t - h + 1e-9; t += h) {
+    use.forEach(p => { m.x += p.x / use.length; m.y += p.y / use.length; m.z += p.z / use.length; });
+    for (let t = from; t <= to + 1e-9; t += h) {
       const p = interp(pos, t);
       const aPos = accFromPos(pos, t, h), aSens = triAvg(sens, t + lag, h);
       if (!p || !aPos || !aSens) continue;
@@ -170,6 +179,28 @@
   /** n の成分を除く（壁に平行な面へ） */
   function inPlane(n) {
     return v => { const k = v.x * n.x + v.y * n.y + v.z * n.z; return { x: v.x - k * n.x, y: v.y - k * n.y, z: v.z - k * n.z }; };
+  }
+
+  /**
+   * 回った角度（度、つないだもの）。位置の平均のまわりで、印の面に平行な面の中で測る。
+   * 「1周ぶん」を選ぶのに使う（360° 進んだら1周）。
+   */
+  function sweep(pos) {
+    const n = normal(pos), P = inPlane(n);
+    const m = { x: 0, y: 0, z: 0 };
+    pos.forEach(p => { m.x += p.x / pos.length; m.y += p.y / pos.length; m.z += p.z / pos.length; });
+    /* 面の中の2つの軸 */
+    const ref = Math.abs(n.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+    let e1 = P(ref); const l1 = Math.hypot(e1.x, e1.y, e1.z); e1 = { x: e1.x / l1, y: e1.y / l1, z: e1.z / l1 };
+    const e2 = { x: n.y * e1.z - n.z * e1.y, y: n.z * e1.x - n.x * e1.z, z: n.x * e1.y - n.y * e1.x };
+    let prev = null, acc = 0;
+    return pos.map(p => {
+      const q = P({ x: p.x - m.x, y: p.y - m.y, z: p.z - m.z });
+      const a = Math.atan2(q.x * e2.x + q.y * e2.y + q.z * e2.z, q.x * e1.x + q.y * e1.y + q.z * e1.z) * 180 / Math.PI;
+      if (prev !== null) { let d = a - prev; d = ((d + 540) % 360) - 180; acc += d; }
+      prev = a;
+      return acc;
+    });
   }
 
   /** 中央値 */
@@ -202,5 +233,5 @@
     return { n: n, dist: d, radius: r, tilt: tilt, kind: tilt < 30 ? 'desk' : tilt > 60 ? 'wall' : 'slant' };
   }
 
-  HG.hold = { deviceFromEarth, phonePos, observe, interp, triAvg, accFromPos, estimateLag, stamps, median, facing, planeInfo, ang, normal, inPlane };
+  HG.hold = { deviceFromEarth, phonePos, observe, interp, triAvg, accFromPos, estimateLag, stamps, median, facing, planeInfo, sweep, ang, normal, inPlane };
 })(typeof window !== 'undefined' ? (window.HG = window.HG || {}) : (globalThis.HG = globalThis.HG || {}));

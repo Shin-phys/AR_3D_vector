@@ -406,6 +406,13 @@ console.log('\n[合成データ] 持って動かす：壁の印で位置、セ�
         rd.pl.kind === 'desk' && Math.abs(rd.rErr) < 3 && rd.angC < 5 && Math.abs(rd.pl.dist - 0.45) < 0.01,
         '面 ' + rd.pl.kind + '（法線と鉛直 ' + rd.pl.tilt.toFixed(1) + '°）、高さ ' + (rd.pl.dist * 100).toFixed(1) + ' cm、半径 ' + rd.rErr.toFixed(2) + ' %、中心から ' + rd.angC.toFixed(2) + '°');
   check('持って動かす：壁のときは面が「壁」', r.pl.kind === 'wall', '法線と鉛直 ' + r.pl.tilt.toFixed(1) + '°');
+  {
+    const d = r.d, pos = d.frames.map(f => Object.assign({ t: f.t }, Hd.phonePos(f, d.cam, d.Rm, f.o)));
+    const sw = Hd.sweep(pos);
+    const i1 = pos.findIndex(p => p.t >= 1.0);
+    check('持って動かす：回った角度（1 秒に 1 周なら 1 秒で 360°）', Math.abs(Math.abs(sw[i1] - sw[0]) - 360) < 15,
+          Math.abs(sw[i1] - sw[0]).toFixed(1) + '°（6 秒で ' + Math.abs(sw[sw.length - 1]).toFixed(0) + '°）');
+  }
   /* 時刻のずれを直さないと（参考） */
   {
     const d = r.d, pos = d.frames.map(f => Object.assign({ t: f.t }, Hd.phonePos(f, d.cam, d.Rm, f.o)));

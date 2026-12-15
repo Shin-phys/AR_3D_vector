@@ -171,6 +171,8 @@
                kind: (document.querySelector('[name=kind]:checked') || {}).value || 'circle' };
     $('#resCard').classList.remove('hide');
     if (r3) r3.placed = false;          // 新しい記録は「正面」（印の面に垂直）から見始める
+    result.sweep = Hd.sweep(P);
+    setupRange();
     render();
     $('#resCard').scrollIntoView({ behavior: 'smooth' });
   }
@@ -218,7 +220,7 @@
     /* 数が多いので粗い球にする（AR のファイルが大きくなりすぎないように。細かい球だと 8 秒で 7 MB になった） */
     if ($('#lyAll').checked) {
       const geo = new THREE.SphereGeometry(0.002, 6, 4), m = Mh.mat(COLORS.all);
-      res.pos.forEach((p, i) => { if (i % 2 === 0) { const b = new THREE.Mesh(geo.clone(), m); b.position.set(p.x, p.y, p.z); g.add(b); } });
+      (res.sub || res.pos).forEach((p, i) => { if (i % 2 === 0) { const b = new THREE.Mesh(geo.clone(), m); b.position.set(p.x, p.y, p.z); g.add(b); } });
     }
     /* スタンプ：位置と矢印 */
     const stampGeo = new THREE.SphereGeometry(0.006, 12, 8);
@@ -231,20 +233,71 @@
   }
   const mul = (v, k) => ({ x: v.x * k, y: v.y * k, z: v.z * k });
 
+  /* ---------- 使う区間（スライダー）----------
+     計算（時刻のずれ）は記録全体で行い、見せる・測るのは選んだ区間だけ。
+     何周も回ると点と矢印が重なって見えにくい（実機の1回目の AR）。円なら「1周ぶん」に合わせるボタンで選べる。 */
+  const rel = () => result.pos.map(p => p.t - result.pos[0].t);
+  function setupRange() {
+    const T = rel(), end = T[T.length - 1];
+    ['#rA', '#rB'].forEach(s => { $(s).max = end.toFixed(2); });
+    $('#rA').value = 0; $('#rB').value = end;
+    /* 円なら、はじめから1周ぶんを最初に見せる（1周に満たなければ全部） */
+    if (result.kind === 'circle') oneLap(true);
+  }
+  /** はじめのつまみから、回った角度が 360° になるところまで */
+  function oneLap(quiet) {
+    const T = rel(), sw = result.sweep, a = +$('#rA').value;
+    const i0 = T.findIndex(t => t >= a);
+    if (i0 < 0) return;
+    for (let i = i0; i < T.length; i++) {
+      if (Math.abs(sw[i] - sw[i0]) >= 360) { $('#rB').value = T[i]; if (!quiet) render(); return; }
+    }
+    if (!quiet) $('#rangeInfo').textContent = 'ここから先には1周ぶんがありません';
+  }
+  function range() {
+    let a = +$('#rA').value, b = +$('#rB').value;
+    if (b < a + 0.3) { b = Math.min(+$('#rB').max, a + 0.3); $('#rB').value = b; }
+    const t0 = result.pos[0].t;
+    return { a: a, b: b, pos: result.pos.filter(p => p.t >= t0 + a - 1e-9 && p.t <= t0 + b + 1e-9) };
+  }
+
   function render() {
     if (!result) return;
-    const h = +$('#step').value, scale = +$('#scale').value;
-    const st = Hd.stamps(result.pos, result.sens, h, result.lag.lag);
+    const h = +$('#step').value;
+    const rg = range();
+    const sub = rg.pos.length >= 10 ? rg.pos : result.pos;
+    /* 1周ぶんを選んだら、その1周にスタンプが並ぶように（はじめ〜おわりの手前。おわり＝1周後の同じ位置なので重ねない） */
+    const t0 = result.pos[0].t;
+    const st = Hd.stamps(result.pos, result.sens, h, result.lag.lag, { from: Math.max(t0 + h, t0 + rg.a), to: Math.min(result.pos[result.pos.length - 1].t - h, t0 + rg.b - h * 0.5),
+      a: t0 + rg.a, b: t0 + rg.b });
+    /* 区間の様子：何周ぶんか（円のとき） */
+    const T = rel(), sw = result.sweep;
+    const ia = T.findIndex(t => t >= rg.a), ib = T.length - 1 - T.slice().reverse().findIndex(t => t <= rg.b);
+    const laps = ia >= 0 && ib >= ia ? Math.abs(sw[ib] - sw[ia]) / 360 : 0;
+    $('#rangeInfo').textContent = rg.a.toFixed(2) + '〜' + rg.b.toFixed(2) + ' 秒' +
+      (result.kind === 'circle' ? '（約 ' + laps.toFixed(1) + ' 周）' : '') + '　全体 ' + T[T.length - 1].toFixed(1) + ' 秒';
+    /* 矢印の倍率：自動なら、いちばん長い矢印が円の半径の半分くらい */
+    let scale = $('#scale').value;
+    const plSub = Hd.planeInfo(sub);
+    if (scale === 'auto') {
+      const amax = Math.max(0.1, ...st.map(s => Math.hypot(s.aSens.x, s.aSens.y, s.aSens.z)));
+      const raw = 0.5 * Math.max(0.03, plSub.radius) / amax;
+      const nice = [0.002, 0.005, 0.01, 0.02, 0.05, 0.1].reduce((b, v) => Math.abs(Math.log(v / raw)) < Math.abs(Math.log(b / raw)) ? v : b);
+      scale = nice;
+      $('#scale').options[0].textContent = '自動（1 m/s² = ' + (nice * 100) + ' cm）';
+    } else scale = +scale;
+    result.sub = sub; result.plSub = plSub;
     const V = view3d();
     if (V.group) { V.scene.remove(V.group); HG.mesh.dispose(V.group); }
     V.group = build(st, scale);
     V.scene.add(V.group);
     if (!V.placed) { setView('front'); V.placed = true; }
     /* 数字 */
-    const pl = result.plane, face = { wall: '壁（鉛直な面）', desk: '机（水平な面）', slant: '斜めの面' }[pl.kind];
+    const pl = result.plSub || result.plane, face = { wall: '壁（鉛直な面）', desk: '机（水平な面）', slant: '斜めの面' }[pl.kind];
     const mPS = Hd.median(st.map(s => s.angPS)), mC = Hd.median(st.map(s => s.angC)), mM = Hd.median(st.map(s => s.angM));
     /* 動きの真ん中（位置の平均）が印からどれだけずれているか（面の中で） */
-    const mean = result.pos.reduce((a, p) => ({ x: a.x + p.x / result.pos.length, y: a.y + p.y / result.pos.length, z: a.z + p.z / result.pos.length }), { x: 0, y: 0, z: 0 });
+    const sp = result.sub || result.pos;
+    const mean = sp.reduce((a, p) => ({ x: a.x + p.x / sp.length, y: a.y + p.y / sp.length, z: a.z + p.z / sp.length }), { x: 0, y: 0, z: 0 });
     const off = Hd.inPlane(pl.n)(mean), offCm = Math.hypot(off.x, off.y, off.z) * 100;
     const lines = [
       '印の見えたコマ ' + Math.round(result.found * 100) + ' %（' + result.pos.length + ' コマ）、印の見かけの半径 ' + result.rpx.toFixed(0) + ' px',
@@ -263,10 +316,11 @@
     $('#resText').innerHTML = (warn.length ? '<div class="warn">' + warn.join('<br>') + '</div>' : '') +
       lines.map(l => '<div>' + l + '</div>').join('') +
       '<div class="spaced-sm">角度は印の面に平行な面の中で測っています（奥行きは印の見かけの大きさから出すので、横より粗い）。' +
-      '手で描いた円の中心は印から少しずれることがあるので、「動きの真ん中」へ向かう向きとも比べています。</div>';
+      '手で描いた円の中心は印から少しずれることがあるので、「動きの真ん中」へ向かう向きとも比べています' +
+      '（動きの真ん中が円の中心になるのは、使う区間がちょうど1周のとき）。</div>';
     summaryText = ['持って動かす（壁の印） ' + new Date().toLocaleDateString('sv-SE'), 'UA: ' + navigator.userAgent,
       '印の直径 ' + (result.R * 200).toFixed(1) + ' cm、動き ' + (result.kind === 'circle' ? '円' : '往復') + '、符号 ' + signA + '（' + signSrc + '）',
-      '映像 ' + result.cam.W + '×' + result.cam.H, 'スタンプの間隔 ' + h + ' 秒'].concat(lines).join('\n');
+      '映像 ' + result.cam.W + '×' + result.cam.H, 'スタンプの間隔 ' + h + ' 秒、使う区間 ' + $('#rangeInfo').textContent].concat(lines).join('\n');
     $('#summary').textContent = summaryText;
     try { localStorage.setItem('hg3d-hold-test', summaryText); } catch (e) { /* 残せなくても動く */ }
     makeAR();
@@ -328,6 +382,13 @@
     mk.pick(e.clientX - rect.left, e.clientY - rect.top);
   });
   ['#lySens', '#lyPos', '#lyAll', '#step', '#scale'].forEach(s => { $(s).onchange = render; });
+  /* スライダーは動かしているあいだ数字だけ、離したら描き直す（AR のファイルも作り直すので重い） */
+  ['#rA', '#rB'].forEach(s => {
+    $(s).oninput = () => { if (!result) return; const rg = range(); $('#rangeInfo').textContent = rg.a.toFixed(2) + '〜' + rg.b.toFixed(2) + ' 秒…'; };
+    $(s).onchange = render;
+  });
+  $('#oneLap').onclick = () => oneLap(false);
+  $('#allRange').onclick = () => { $('#rA').value = 0; $('#rB').value = $('#rB').max; render(); };
   document.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => setView(b.dataset.view); });
   $('#copySum').onclick = () => { if (navigator.clipboard) navigator.clipboard.writeText($('#summary').textContent).then(() => { $('#copySum').textContent = 'コピーしました'; }); };
   try { $('#summary').textContent = localStorage.getItem('hg3d-hold-test') || ''; } catch (e) { /* 無くても動く */ }

@@ -40,7 +40,9 @@
       背景に同じ色が無いところにします。</li>
     <li>「カメラを開く」を押し、<b>縦持ち</b>で 50 cm〜1 m 離れてカメラを印に向け、画面の<b>印をタップ</b>して色を決めます。</li>
     <li>「記録」を押すと 2 秒後に始まります。そのあいだに動かし始め、スマホの<b>向きを変えずに</b>、印のまわりで円を描きます
-      （壁なら壁と平行な円、机なら上から見下ろして水平な円。直径 30 cm、1 秒に 1 周くらい）。
+      （壁なら壁と平行な円、机なら上から見下ろして水平な円。直径 30 cm くらい）。
+      <b>速く回す必要はありません</b>。1周 1〜2 秒で、滑らかに回せる速さで。矢印の長さは表示の倍率で伸ばせます。
+      何周回っても、あとで「使う区間」で1周ぶんを選べます。
       往復（行ったり来たり）でも構いません。印が画面から外れないように。</li>
     <li>終わると、動いた場所に加速度の矢印が並びます。3D で回して見たり、AR で机の上に置いたりできます。</li>
   </ol>
@@ -69,11 +71,20 @@
     <label class="chk"><input type="checkbox" id="lyPos"> <span class="sw" style="background:#ff7a00"></span> 位置から（Δv/Δt）</label>
     <label class="chk"><input type="checkbox" id="lyAll" checked> 全部のコマの位置</label>
   </div>
+  <div class="range-box spaced">
+    <div class="sub"><b>使う区間</b>　<span id="rangeInfo"></span></div>
+    <div class="row tight spaced-sm"><span class="sub r-lab">はじめ</span><input id="rA" type="range" min="0" max="8" step="0.05" value="0" class="grow"></div>
+    <div class="row tight"><span class="sub r-lab">おわり</span><input id="rB" type="range" min="0" max="8" step="0.05" value="8" class="grow"></div>
+    <div class="row tight spaced-sm">
+      <button id="oneLap">はじめから1周ぶん</button>
+      <button id="allRange" class="ghost">全部</button>
+    </div>
+  </div>
   <div class="row tight spaced-sm">
     <span class="sub">スタンプの間隔</span>
     <select id="step"><option value="0.05">0.05 秒</option><option value="0.1" selected>0.1 秒</option><option value="0.15">0.15 秒</option><option value="0.2">0.2 秒</option></select>
     <span class="sub" style="margin-left:12px">矢印</span>
-    <select id="scale"><option value="0.005">1 m/s² = 0.5 cm</option><option value="0.01" selected>1 m/s² = 1 cm</option><option value="0.02">1 m/s² = 2 cm</option></select>
+    <select id="scale"><option value="auto" selected>自動</option><option value="0.005">1 m/s² = 0.5 cm</option><option value="0.01">1 m/s² = 1 cm</option><option value="0.02">1 m/s² = 2 cm</option><option value="0.05">1 m/s² = 5 cm</option></select>
   </div>
   <div class="row tight spaced-sm">
     <button data-view="front">正面（印の面に垂直）</button>

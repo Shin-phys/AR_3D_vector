@@ -99,6 +99,19 @@ function makeY4m(file) {
     check('結果：机に置いた印なら面は「机」、高さ 45 cm・半径 15 cm', /机（水平な面）、印からの距離 平均 45 cm/.test(rd) && /円の半径[^0-9]*15\.\d cm/.test(rd),
           (rd.match(/印の面[^円]*/) || [''])[0].slice(0, 40));
     if (SHOTS) { await pg.waitForTimeout(500); await pg.locator('#resCard').screenshot({ path: path.join(OUT, 'phone-hold-desk.png') }); }
+    /* 使う区間：円なら最初は「はじめから1周ぶん」 */
+    const ri = await pg.textContent('#rangeInfo');
+    const laps = +(ri.match(/約 ([\d.]+) 周/) || [0, 0])[1];
+    check('使う区間：円なら最初は1周ぶん', Math.abs(laps - 1) < 0.15, ri);
+    await pg.evaluate(() => { const a = document.querySelector('#rA'); a.value = 2; a.dispatchEvent(new Event('change')); });
+    await pg.click('#oneLap');
+    const ri2 = await pg.textContent('#rangeInfo');
+    check('使う区間：2 秒から1周ぶん（1 秒に 1 周なので 3 秒まで）', /^2\.00〜3\.0\d 秒/.test(ri2) && /約 1\.\d 周/.test(ri2), ri2);
+    await pg.click('#allRange');
+    const ri3 = await pg.textContent('#rangeInfo');
+    check('使う区間：全部なら 6 周', /約 (5\.[89]|6\.\d) 周/.test(ri3), ri3);
+    const sc = await pg.evaluate(() => document.querySelector('#scale').options[0].textContent);
+    check('矢印の倍率：自動（半径 15 cm・5.9 m/s² なら 1 m/s² = 1 cm 前後）', /自動（1 m\/s² = (1|2) cm）/.test(sc), sc);
     await pg.check('#lyPos');
     await pg.selectOption('#step', '0.15');
     await pg.click('[data-view=top]');

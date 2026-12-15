@@ -30,3 +30,6 @@ a.btn{display:inline-flex; align-items:center; justify-content:center; min-heigh
       text-decoration:none; font-weight:700;}
 a.btn.primary{background:#0b6bcb; color:#fff;}
 a.btn img{width:1px; height:1px; position:absolute; opacity:0;}
+.range-box{padding:8px 10px; border-radius:10px; background:#f4f6f9;}
+.range-box input[type=range]{min-width:0;}
+.r-lab{width:3.5em; flex:none;}
