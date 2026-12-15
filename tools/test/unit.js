@@ -377,9 +377,8 @@ console.log('\n[合成データ] 持って動かす：壁の印で位置、セ�
     const pos = d.frames.map(f => Object.assign({ t: f.t }, Hd.phonePos(f, cam, d.Rm, f.o)));
     const lag = Hd.estimateLag(pos, d.sens, 0.1, 0.3);
     const st = Hd.stamps(pos, d.sens, 0.1, lag.lag);
-    const rad = pos.map(p => Math.hypot(p.x, p.y));
-    const mr = rad.reduce((s, v) => s + v, 0) / rad.length;
-    return { d: d, lag: lag, rErr: (mr - d.R) / d.R * 100, angPS: Hd.median(st.map(s => s.angPS)), angC: Hd.median(st.map(s => s.angC)),
+    const pl = Hd.planeInfo(pos), mr = pl.radius;
+    return { d: d, lag: lag, rErr: (mr - d.R) / d.R * 100, pl: pl, angPS: Hd.median(st.map(s => s.angPS)), angC: Hd.median(st.map(s => s.angC)),
              worstC: Math.max.apply(null, st.map(s => s.angC)), n: st.length };
   };
   /* 印の見え方 → 位置 → 見え方 が元に戻る */
@@ -402,6 +401,11 @@ console.log('\n[合成データ] 持って動かす：壁の印で位置、セ�
   check('持って動かす：向きが ±8° 揺れても', rw.angC < 5 && Math.abs(rw.rErr) < 3, '半径 ' + rw.rErr.toFixed(2) + ' %、中心から ' + rw.angC.toFixed(2) + '°');
   const rf = run({}, 1.15);
   check('持って動かす：焦点距離が 15% ずれても横（円の面）は変わらない', Math.abs(rf.rErr) < 3 && rf.angC < 5, '半径 ' + rf.rErr.toFixed(2) + ' %');
+  const rd = run({ plane: 'desk', dist: 0.45, wobble: 5 });
+  check('持って動かす：印を机に置いて、上から水平な円でも（面は「机」、半径・中心の向き）',
+        rd.pl.kind === 'desk' && Math.abs(rd.rErr) < 3 && rd.angC < 5 && Math.abs(rd.pl.dist - 0.45) < 0.01,
+        '面 ' + rd.pl.kind + '（法線と鉛直 ' + rd.pl.tilt.toFixed(1) + '°）、高さ ' + (rd.pl.dist * 100).toFixed(1) + ' cm、半径 ' + rd.rErr.toFixed(2) + ' %、中心から ' + rd.angC.toFixed(2) + '°');
+  check('持って動かす：壁のときは面が「壁」', r.pl.kind === 'wall', '法線と鉛直 ' + r.pl.tilt.toFixed(1) + '°');
   /* 時刻のずれを直さないと（参考） */
   {
     const d = r.d, pos = d.frames.map(f => Object.assign({ t: f.t }, Hd.phonePos(f, d.cam, d.Rm, f.o)));

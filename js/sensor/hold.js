@@ -3,7 +3,7 @@
 
    ★ 画面にも DOM にも触らない。★ tools/test/unit.js が node から直接読む。
 
-   ★ なぜ壁の印か ★
+   ★ なぜ印か（壁に貼っても、机に置いてもよい）★
    iPhone の Safari ではスマホの位置が取れない（WebXR が無い。sensor-test.html の 5）。
    加速度を積分すると 3 秒で 20 cm 以上ずれる（同 2）。
    そこで、スマホのカメラで壁の印（大きさの分かる色のシール）を写し続け、
@@ -141,16 +141,21 @@
 
   /**
    * スタンプ（等間隔 h のコマ）。それぞれに位置・位置からの加速度・センサーの加速度。
-   * @returns [{t, p, aPos, aSens, angPS（2つの加速度のなす角）, angC（センサーの加速度と、印＝原点へ向かう向きの角）}]
+   * @returns [{t, p, aPos, aSens, angPS（2つの加速度のなす角）, angC（センサーの加速度と、印＝原点へ向かう向きの角）,
+   *            angM（センサーの加速度と、動きの真ん中＝位置の平均へ向かう向きの角）}]
    */
   function stamps(pos, sens, h, lag) {
     const out = [];
     const P = inPlane(normal(pos));
+    /* 動きの真ん中（位置の平均）。手で描く円の中心は、印からずれることがある */
+    const m = { x: 0, y: 0, z: 0 };
+    pos.forEach(p => { m.x += p.x / pos.length; m.y += p.y / pos.length; m.z += p.z / pos.length; });
     for (let t = pos[0].t + h; t <= pos[pos.length - 1].t - h + 1e-9; t += h) {
       const p = interp(pos, t);
       const aPos = accFromPos(pos, t, h), aSens = triAvg(sens, t + lag, h);
       if (!p || !aPos || !aSens) continue;
-      out.push({ t: t, p: p, aPos: aPos, aSens: aSens, angPS: ang(P(aPos), P(aSens)), angC: ang(P(aSens), P({ x: -p.x, y: -p.y, z: -p.z })) });
+      out.push({ t: t, p: p, aPos: aPos, aSens: aSens, angPS: ang(P(aPos), P(aSens)), angC: ang(P(aSens), P({ x: -p.x, y: -p.y, z: -p.z })),
+                 angM: ang(P(aSens), P({ x: m.x - p.x, y: m.y - p.y, z: m.z - p.z })) });
     }
     return out;
   }
@@ -171,16 +176,31 @@
   function median(a) { const s = a.filter(v => !isNaN(v)).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; }
 
   /**
-   * 見せやすい向きに回す：鉛直軸のまわりに回して、印からスマホへの向き（水平成分の平均）を +z（手前）にする。
-   * 原点は印のまま。回すだけなので、角度も大きさも変わらない。
+   * 見せやすい向きに回す：鉛直軸のまわりにだけ回して、印からスマホへの向きの水平成分を +z（手前）にする。
+   * 「上」は本当の上のまま（重力の向きを動かさない）。原点は印のまま。回すだけなので、角度も大きさも変わらない。
+   * 印を机に置いたとき（向きがほぼ真上）は、水平成分がほとんど無いので回さない。
    */
   function facing(pos) {
-    let x = 0, z = 0;
-    pos.forEach(p => { x += p.x; z += p.z; });
-    const th = Math.atan2(x, z);           // +z からの角
+    const n = normal(pos);
+    if (Math.hypot(n.x, n.z) < 0.2) return v => ({ x: v.x, y: v.y, z: v.z });
+    const th = Math.atan2(n.x, n.z);       // +z からの角
     const c = Math.cos(-th), s = Math.sin(-th);
     return v => ({ x: c * v.x + s * v.z, y: v.y, z: -s * v.x + c * v.z });
   }
 
-  HG.hold = { deviceFromEarth, phonePos, observe, interp, triAvg, accFromPos, estimateLag, stamps, median, facing, ang, normal, inPlane };
+  /**
+   * 印の面（壁でも机でも）：法線 n、印から動きの面までの距離、面の中での半径（印を通って面に垂直な線から）。
+   * ★ 印は壁に貼っても、机に置いても（上から見下ろして水平な円）よい。★
+   * 最初は「壁」だけを考えて、半径を「水平と鉛直の2成分」で測っていた。机に置くと、印の上の高さ（40 cm）が
+   * 半径に入り、「半径 40 cm、距離 3 cm」と出た（2026-12-16、実機）。面は n で決める。
+   */
+  function planeInfo(pos) {
+    const n = normal(pos), P = inPlane(n);
+    let d = 0, r = 0;
+    pos.forEach(p => { d += (p.x * n.x + p.y * n.y + p.z * n.z) / pos.length; const q = P(p); r += Math.hypot(q.x, q.y, q.z) / pos.length; });
+    const tilt = Math.acos(Math.min(1, Math.abs(n.y))) * 180 / Math.PI;      // 法線と鉛直のなす角
+    return { n: n, dist: d, radius: r, tilt: tilt, kind: tilt < 30 ? 'desk' : tilt > 60 ? 'wall' : 'slant' };
+  }
+
+  HG.hold = { deviceFromEarth, phonePos, observe, interp, triAvg, accFromPos, estimateLag, stamps, median, facing, planeInfo, ang, normal, inPlane };
 })(typeof window !== 'undefined' ? (window.HG = window.HG || {}) : (globalThis.HG = globalThis.HG || {}));

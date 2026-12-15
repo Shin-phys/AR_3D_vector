@@ -197,6 +197,7 @@
    * 「持って動かす」：壁の印のまわりで、スマホを壁と平行な円に動かす（hold.js の確かめ用）。
    * three の世界（x 東・y 上・z 南）。印が原点、スマホは z = dist の面で半径 R の円。
    * カメラは北（印のほう）を向く：向き {alpha: 0, beta: 90, gamma: 0}。wobble（度）だけ向きが揺れる。
+   * plane: 'desk' なら、印は机（原点）、スマホは高さ dist の水平な円（向き {0, 0, 0}：画面が上）。
    * センサーの時刻 = カメラの時刻 + lag（カメラの映像は遅れて届く）。
    */
   function holdCircle(o) {
@@ -207,9 +208,14 @@
     const W = 720, H = 1280, f = 0.73 * 1280;
     const cam = { f: f, cx: W / 2, cy: H / 2 };
     const Rm = (o.markD || 0.05) / 2;
-    const pos = t => ({ x: R * Math.cos(w * t), y: R * Math.sin(w * t), z: dist });
-    const acc = t => ({ x: -w * w * R * Math.cos(w * t), y: -w * w * R * Math.sin(w * t), z: 0 });
-    const orient = t => ({ alpha: wob * Math.sin(1.3 * t), beta: 90 + wob * Math.sin(0.9 * t + 1), gamma: wob * Math.sin(1.7 * t + 2) });
+    /* desk：印を机に置き、上から見下ろして水平な円（スマホは画面が上、カメラが下：向き {0, 0, 0}） */
+    const desk = o.plane === 'desk';
+    const pos = desk ? (t => ({ x: R * Math.cos(w * t), y: dist, z: R * Math.sin(w * t) }))
+                     : (t => ({ x: R * Math.cos(w * t), y: R * Math.sin(w * t), z: dist }));
+    const acc = desk ? (t => ({ x: -w * w * R * Math.cos(w * t), y: 0, z: -w * w * R * Math.sin(w * t) }))
+                     : (t => ({ x: -w * w * R * Math.cos(w * t), y: -w * w * R * Math.sin(w * t), z: 0 }));
+    const b0 = desk ? 0 : 90;
+    const orient = t => ({ alpha: wob * Math.sin(1.3 * t), beta: b0 + wob * Math.sin(0.9 * t + 1), gamma: wob * Math.sin(1.7 * t + 2) });
     const frames = [];
     for (let i = 0; i * (1 / 30) <= dur; i++) {
       const t = i / 30 + (g.u() - 0.5) * 0.004;

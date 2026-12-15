@@ -121,16 +121,29 @@
     else if (!ob) t = '印を探しています…';
     else t = '印：見えています（距離 約 ' + Math.round(c.f * markR() / ob.r * 100) + ' cm、半径 ' + ob.r.toFixed(0) + ' px）';
     if (!portrait) t += '\n★縦持ちにしてください';
+    if (countdown) t += '\nあと ' + Math.max(0, (countdown - performance.now()) / 1000).toFixed(1) + ' 秒で記録を始めます';
     if (rec) t += '\n記録中：あと ' + Math.max(0, (rec.until - performance.now()) / 1000).toFixed(1) + ' 秒';
     $('#camHud').textContent = t;
-    $('#rec').disabled = !(ob && portrait) || !!rec;
+    $('#rec').disabled = !(ob && portrait) || !!rec || !!countdown;
     $('#camHint').textContent = !mk.state.target ? '画面の印をタップして、色を決めてください'
+      : countdown ? '動かし始めてください（向きは変えずに）'
       : rec ? '向きを変えずに、印のまわりで円（または往復）を描いてください'
-      : '印に輪が付いたら「記録」。向きを変えずに動かします';
+      : '印に輪が付いたら「記録」。2 秒後に始まるので、そのあいだに動かし始めます';
   }
 
+  /* 押してから 2 秒待って記録を始める（そのあいだに円を描き始める。始めの「位置へ動かす」動きを入れないため。
+     実機の1回目は、始めと終わりの動きが一筆書きの線になって混ざった） */
+  let countdown = 0;
   function start() {
-    rec = { t0: performance.now(), until: performance.now() + (+$('#dur').value) * 1000, frames: [], sens: [], tries: 0 };
+    countdown = performance.now() + 2000;
+    $('#rec').disabled = true;
+    const tick = () => {
+      if (!loopOn) { countdown = 0; return; }
+      if (performance.now() < countdown) { setTimeout(tick, 100); return; }
+      countdown = 0;
+      rec = { t0: performance.now(), until: performance.now() + (+$('#dur').value) * 1000, frames: [], sens: [], tries: 0 };
+    };
+    tick();
   }
 
   /* ---------- 計算と結果 ---------- */
@@ -152,9 +165,12 @@
     const F = Hd.facing(pos);
     const P = pos.map(p => Object.assign({ t: p.t }, F(p)));
     const S = r.sens.map(s => Object.assign({ t: s.t }, F(s)));
+    const rs = r.frames.map(f => f.r).sort((a, b) => a - b);
     result = { pos: P, sens: S, lag: lag, found: r.frames.length / Math.max(1, r.tries), cam: c, R: R,
+               rpx: rs[rs.length >> 1], plane: Hd.planeInfo(P),
                kind: (document.querySelector('[name=kind]:checked') || {}).value || 'circle' };
     $('#resCard').classList.remove('hide');
+    if (r3) r3.placed = false;          // 新しい記録は「正面」（印の面に垂直）から見始める
     render();
     $('#resCard').scrollIntoView({ behavior: 'smooth' });
   }
@@ -186,13 +202,18 @@
   function build(st, scale) {
     const Mh = HG.mesh, res = result;
     const g = new THREE.Group();
-    /* 壁（z = 0 の面）と印 */
-    let ext = 0.1;
-    res.pos.forEach(p => { ext = Math.max(ext, Math.abs(p.x), Math.abs(p.y)); });
+    /* 印の面（壁でも机でも：法線 n に垂直、印を通る）と印 */
+    const n = res.plane.n, nv = new THREE.Vector3(n.x, n.y, n.z);
+    const ext = Math.max(0.1, res.plane.radius * 1.6);
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), nv);
     const wall = new THREE.Mesh(new THREE.PlaneGeometry(ext * 2.6, ext * 2.6), Mh.mat(COLORS.wall, 0.5).clone());
     wall.material.side = THREE.DoubleSide; wall.material.depthWrite = false;
+    wall.quaternion.copy(q);
     g.add(wall);
-    g.add(Mh.disc({ x: 0, y: 0, z: 0.002 }, res.R, 'z', COLORS.mark));
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(res.R, res.R, 0.002, 24), Mh.mat(COLORS.mark));
+    disc.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), nv);
+    disc.position.copy(nv.clone().multiplyScalar(0.002));
+    g.add(disc);
     /* 全部のコマの位置（小さな灰色の点） */
     /* 数が多いので粗い球にする（AR のファイルが大きくなりすぎないように。細かい球だと 8 秒で 7 MB になった） */
     if ($('#lyAll').checked) {
@@ -220,19 +241,29 @@
     V.scene.add(V.group);
     if (!V.placed) { setView('front'); V.placed = true; }
     /* 数字 */
-    const rad = result.pos.map(p => Math.hypot(p.x, p.y));
-    const mr = rad.reduce((a, b) => a + b, 0) / rad.length;
-    const depth = result.pos.reduce((a, p) => a + p.z, 0) / result.pos.length;
-    const mPS = Hd.median(st.map(s => s.angPS)), mC = Hd.median(st.map(s => s.angC));
+    const pl = result.plane, face = { wall: '壁（鉛直な面）', desk: '机（水平な面）', slant: '斜めの面' }[pl.kind];
+    const mPS = Hd.median(st.map(s => s.angPS)), mC = Hd.median(st.map(s => s.angC)), mM = Hd.median(st.map(s => s.angM));
+    /* 動きの真ん中（位置の平均）が印からどれだけずれているか（面の中で） */
+    const mean = result.pos.reduce((a, p) => ({ x: a.x + p.x / result.pos.length, y: a.y + p.y / result.pos.length, z: a.z + p.z / result.pos.length }), { x: 0, y: 0, z: 0 });
+    const off = Hd.inPlane(pl.n)(mean), offCm = Math.hypot(off.x, off.y, off.z) * 100;
     const lines = [
-      '印の見えたコマ ' + Math.round(result.found * 100) + ' %（' + result.pos.length + ' コマ）、印からの距離 平均 ' + (depth * 100).toFixed(0) + ' cm',
+      '印の見えたコマ ' + Math.round(result.found * 100) + ' %（' + result.pos.length + ' コマ）、印の見かけの半径 ' + result.rpx.toFixed(0) + ' px',
+      '印の面 ' + face + '、印からの距離 平均 ' + (pl.dist * 100).toFixed(0) + ' cm',
       'カメラとセンサーの時刻のずれ ' + (result.lag.lag * 1000).toFixed(0) + ' ms（直してから比べています）',
-      (result.kind === 'circle' ? '円の半径（印から、壁に平行な面で） 平均 ' : '印からの距離（壁に平行な面で） 平均 ') + (mr * 100).toFixed(1) + ' cm',
+      (result.kind === 'circle' ? '円の半径（印から、面に平行に） 平均 ' : '印からの離れ（面に平行に） 平均 ') + (pl.radius * 100).toFixed(1) + ' cm、' +
+        '動きの真ん中と印のずれ ' + offCm.toFixed(1) + ' cm',
       'センサーの加速度と、位置から出した加速度のなす角：中央値 ' + mPS.toFixed(1) + '°（' + st.length + ' 個）',
-      'センサーの加速度と、印（円の中心）へ向かう向きのなす角：中央値 ' + mC.toFixed(1) + '°'
+      'センサーの加速度と、印へ向かう向きのなす角：中央値 ' + mC.toFixed(1) + '°',
+      'センサーの加速度と、動きの真ん中（位置の平均）へ向かう向きのなす角：中央値 ' + mM.toFixed(1) + '°'
     ];
-    $('#resText').innerHTML = lines.map(l => '<div>' + l + '</div>').join('') +
-      '<div class="spaced-sm">角度は壁に平行な面の中で測っています（奥行きは印の見かけの大きさから出すので、横より粗い）。</div>';
+    /* 数字がおかしいときの手がかり */
+    const warn = [];
+    if (result.rpx < 8) warn.push('印が小さく写っています（' + result.rpx.toFixed(0) + ' px）。大きな印にするか、近づいてください。');
+    if (pl.dist < 0.15 || pl.dist > 2.5) warn.push('印からの距離が ' + (pl.dist * 100).toFixed(0) + ' cm と出ました。印の直径の入力（いま ' + (result.R * 200).toFixed(1) + ' cm）を確かめてください。');
+    $('#resText').innerHTML = (warn.length ? '<div class="warn">' + warn.join('<br>') + '</div>' : '') +
+      lines.map(l => '<div>' + l + '</div>').join('') +
+      '<div class="spaced-sm">角度は印の面に平行な面の中で測っています（奥行きは印の見かけの大きさから出すので、横より粗い）。' +
+      '手で描いた円の中心は印から少しずれることがあるので、「動きの真ん中」へ向かう向きとも比べています。</div>';
     summaryText = ['持って動かす（壁の印） ' + new Date().toLocaleDateString('sv-SE'), 'UA: ' + navigator.userAgent,
       '印の直径 ' + (result.R * 200).toFixed(1) + ' cm、動き ' + (result.kind === 'circle' ? '円' : '往復') + '、符号 ' + signA + '（' + signSrc + '）',
       '映像 ' + result.cam.W + '×' + result.cam.H, 'スタンプの間隔 ' + h + ' 秒'].concat(lines).join('\n');
@@ -249,11 +280,14 @@
     res.pos.forEach(p => { cx += p.x; cy += p.y; cz += p.z; });
     const n = res.pos.length;
     /* 見る中心は動きの真ん中（壁から離れたところ）。上や横から見るときは壁まで入るよう、壁との中間 */
-    const c = new THREE.Vector3(cx / n, cy / n, kind === 'front' ? cz / n : cz / n * 0.5);
-    let ext = 0.1;
-    res.pos.forEach(p => { ext = Math.max(ext, Math.abs(p.x), Math.abs(p.y)); });
-    const d = kind === 'front' ? ext * 5 : Math.max(ext * 5, cz / n * 1.6);
-    const dir = kind === 'top' ? new THREE.Vector3(0, 1, 0.001) : kind === 'side' ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
+    /* 「正面」は印の面に垂直に（スマホの側から）。真上・真横は部屋の向き */
+    const pl = res.plane, nv = new THREE.Vector3(pl.n.x, pl.n.y, pl.n.z);
+    const m = new THREE.Vector3(cx / n, cy / n, cz / n);
+    const c = kind === 'front' ? m : m.clone().multiplyScalar(0.5);
+    const ext = Math.max(0.1, pl.radius * 1.3);
+    const d = kind === 'front' ? ext * 5 : Math.max(ext * 5, pl.dist * 1.6);
+    const dir = kind === 'top' ? new THREE.Vector3(0, 1, 0.001) : kind === 'side' ? new THREE.Vector3(1, 0, 0)
+      : (Math.abs(nv.y) > 0.98 ? nv.clone().add(new THREE.Vector3(0, 0, 0.001)).normalize() : nv.clone());
     V.ctl.target.copy(c);
     V.camera.position.copy(c.clone().add(dir.multiplyScalar(d)));
     V.camera.lookAt(c);

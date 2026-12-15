@@ -85,9 +85,20 @@ function makeY4m(file) {
     await pg.waitForTimeout(800);
     check('結果：時刻のずれ（真値 80 ms）を見つけて直す', Math.abs(r.lag - 0.08) < 0.01, (r.lag * 1000).toFixed(1) + ' ms');
     const mPS = +(r.text.match(/位置から出した加速度のなす角：中央値 ([\d.]+)°/) || [0, 99])[1];
-    const mC = +(r.text.match(/円の中心）へ向かう向きのなす角：中央値 ([\d.]+)°/) || [0, 99])[1];
+    const mC = +(r.text.match(/印へ向かう向きのなす角：中央値 ([\d.]+)°/) || [0, 99])[1];
+    const mM = +(r.text.match(/位置の平均）へ向かう向きのなす角：中央値 ([\d.]+)°/) || [0, 99])[1];
+    check('結果：印の面は「壁」、動きの真ん中へ向かう向きとも比べる', /壁（鉛直な面）/.test(r.text) && mM < 5, mM + '°');
     check('結果：センサーの加速度と位置からの加速度がそろう／中心を向く（5° 以内）', mPS < 5 && mC < 5, mPS + '° ／ ' + mC + '°');
     check('結果：円の半径（真値 15 cm）', /円の半径[^0-9]*15\.\d cm/.test(r.text), (r.text.match(/円の半径[^0-9]*([\d.]+) cm/) || [])[1] + ' cm');
+    /* 机に置いた印（上から見下ろして水平な円）。実機の1回目はこれで「半径 40 cm、距離 3 cm」と出た */
+    const rd = await pg.evaluate(() => {
+      const d = HG.testdata.holdCircle({ plane: 'desk', dist: 0.45, wobble: 5 });
+      HG.holdTest._finishWith(d.frames.map(f => ({ t: f.t, u: f.u, v: f.v, r: f.r, o: f.o })), d.sens, { f: d.cam.f, cx: d.cam.cx, cy: d.cam.cy, W: d.W, H: d.H });
+      return document.querySelector('#resText').textContent;
+    });
+    check('結果：机に置いた印なら面は「机」、高さ 45 cm・半径 15 cm', /机（水平な面）、印からの距離 平均 45 cm/.test(rd) && /円の半径[^0-9]*15\.\d cm/.test(rd),
+          (rd.match(/印の面[^円]*/) || [''])[0].slice(0, 40));
+    if (SHOTS) { await pg.waitForTimeout(500); await pg.locator('#resCard').screenshot({ path: path.join(OUT, 'phone-hold-desk.png') }); }
     await pg.check('#lyPos');
     await pg.selectOption('#step', '0.15');
     await pg.click('[data-view=top]');

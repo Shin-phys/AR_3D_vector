@@ -21,6 +21,12 @@
   function screenToVideo(video, sx, sy) { const m = coverMap(video); return { x: (sx - m.ox) / m.k, y: (sy - m.oy) / m.k }; }
   function videoToScreen(video, x, y) { const m = coverMap(video); return { x: x * m.k + m.ox, y: y * m.k + m.oy, k: m.k }; }
 
+  /** 丸い塊か（細長くない・外接四角形をほどよく埋める）。円なら埋まり方は π/4 ≈ 0.79 */
+  function round(b) {
+    const fill = b.area / ((b.x1 - b.x0 + 1) * (b.y1 - b.y0 + 1));
+    return b.elongation < 2.2 && fill > 0.55;
+  }
+
   function create(video) {
     const full = document.createElement('canvas'), fctx = full.getContext('2d', { willReadFrequently: true });
     const small = document.createElement('canvas'), sctx = small.getContext('2d', { willReadFrequently: true });
@@ -50,6 +56,14 @@
       const c = HG.color.sampleAround(img, p.x - x0, p.y - y0, r);
       if (!c) return null;
       tr.target = c; tr.last = null;
+      /* タップした点を含む塊を、最初の印にする（同じ色の別のものを最初から追わないように） */
+      const half = 200;
+      const ax = Math.max(0, Math.round(p.x - half)), ay = Math.max(0, Math.round(p.y - half));
+      const bx = Math.min(full.width, Math.round(p.x + half)), by = Math.min(full.height, Math.round(p.y + half));
+      const blobs = HG.blob.findBlobs(HG.blob.buildMask(fctx.getImageData(ax, ay, bx - ax, by - ay), tr.target, tol()), 10);
+      const hit = blobs.filter(b => p.x - ax >= b.x0 - 2 && p.x - ax <= b.x1 + 2 && p.y - ay >= b.y0 - 2 && p.y - ay <= b.y1 + 2)
+                       .sort((a, b) => Math.hypot(a.cx + ax - p.x, a.cy + ay - p.y) - Math.hypot(b.cx + ax - p.x, b.cy + ay - p.y))[0];
+      if (hit) tr.last = { u: ax + hit.cx, v: ay + hit.cy, r: Math.sqrt(hit.area / Math.PI) };
       return c;
     }
 
@@ -63,7 +77,7 @@
         const sw = Math.max(1, Math.round(W / 4)), sh = Math.max(1, Math.round(H / 4));
         if (small.width !== sw || small.height !== sh) { small.width = sw; small.height = sh; }
         sctx.drawImage(full, 0, 0, sw, sh);
-        const b = HG.blob.findBlobs(HG.blob.buildMask(sctx.getImageData(0, 0, sw, sh), tr.target, tol()), 4)[0];
+        const b = HG.blob.findBlobs(HG.blob.buildMask(sctx.getImageData(0, 0, sw, sh), tr.target, tol()), 4).filter(round)[0];
         if (!b) { tr.lostFor++; return null; }
         guess = { u: b.cx * W / sw, v: b.cy * H / sh, r: Math.sqrt(b.area / Math.PI) * W / sw };
       }
@@ -73,7 +87,11 @@
       const x1 = Math.min(W, Math.round(guess.u + half)), y1 = Math.min(H, Math.round(guess.v + half));
       if (x1 - x0 < 4 || y1 - y0 < 4) { tr.last = null; return null; }
       const blobs = HG.blob.findBlobs(HG.blob.buildMask(fctx.getImageData(x0, y0, x1 - x0, y1 - y0), tr.target, tol()), 10);
-      const b = blobs[0];
+      /* いちばん大きい塊ではなく、前の印に近くて、大きさが急に変わらず、丸い塊を選ぶ
+         （背景に似た色の広い所があると、いちばん大きい塊はそちらになる） */
+      const gu = guess.u - x0, gv = guess.v - y0, ga = Math.PI * guess.r * guess.r;
+      const b = blobs.filter(round).filter(q => q.area > ga * 0.35 && q.area < ga * 2.8)
+        .sort((p1, p2) => Math.hypot(p1.cx - gu, p1.cy - gv) - Math.hypot(p2.cx - gu, p2.cy - gv))[0];
       if (!b) { tr.last = null; tr.lostFor++; return null; }
       /* 調べた範囲の縁に触れていたら、印の一部しか見ていない（半径が小さく出る）。次は広げて調べ直す */
       const touches = b.x0 === 0 || b.y0 === 0 || b.x1 >= x1 - x0 - 1 || b.y1 >= y1 - y0 - 1;
