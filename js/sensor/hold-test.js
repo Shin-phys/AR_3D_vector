@@ -117,9 +117,10 @@
     const c = cam();
     const portrait = c.H >= c.W;
     let t = '';
+    const what = mk.state.target && mk.state.target.dark ? '黒い丸' : '色の印';
     if (!mk.state.target) t = '印をタップして色を決めてください';
-    else if (!ob) t = '印を探しています…';
-    else t = '印：見えています（距離 約 ' + Math.round(c.f * markR() / ob.r * 100) + ' cm、半径 ' + ob.r.toFixed(0) + ' px）';
+    else if (!ob) t = what + '：探しています…';
+    else t = what + '：見えています（距離 約 ' + Math.round(c.f * markR() / ob.r * 100) + ' cm、半径 ' + ob.r.toFixed(0) + ' px）';
     if (!portrait) t += '\n★縦持ちにしてください';
     if (countdown) t += '\nあと ' + Math.max(0, (countdown - performance.now()) / 1000).toFixed(1) + ' 秒で記録を始めます';
     if (rec) t += '\n記録中：あと ' + Math.max(0, (rec.until - performance.now()) / 1000).toFixed(1) + ' 秒';

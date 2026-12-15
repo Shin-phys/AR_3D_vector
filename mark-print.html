@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>印（黒い丸）の印刷</title>
+<!-- =====================================================================
+     mark-print.html — 「持って動かす」（hold-test.html）の印を印刷する
+
+     白い紙に黒い丸（直径 5 cm）と、印刷の大きさを確かめる 10 cm の目盛り。
+     ★ 印刷は「実際のサイズ」（100%）で。用紙に合わせて縮むと直径が変わる。★
+     刷ったら定規で直径を測り、その値を hold-test.html に入れる（ちょうど 5 cm でなくてよい）。
+     丸のまわりに白い縁を残すこと（黒い丸は「まわりの白より暗い所」として追うので）。
+     ===================================================================== -->
+<style>
+  @page { size: A4; margin: 15mm; }
+  body { font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif; color: #12161c; margin: 16px; }
+  .note { font-size: 13px; line-height: 1.6; max-width: 170mm; }
+  .sheet { display: grid; grid-template-columns: repeat(2, 80mm); gap: 10mm; margin-top: 8mm; }
+  .cell { width: 80mm; height: 80mm; display: flex; align-items: center; justify-content: center; border: 0.3mm dashed #bbb; }
+  .dot { width: 50mm; height: 50mm; border-radius: 50%; background: #000; }
+  .ruler { margin-top: 8mm; width: 100mm; border-top: 0.6mm solid #000; position: relative; height: 6mm; }
+  .ruler i { position: absolute; top: 0; width: 0.4mm; height: 3mm; background: #000; }
+  .ruler i.m { height: 5mm; }
+  .rl { font-size: 12px; }
+  @media print { .screen-only { display: none; } body { margin: 0; } }
+</style>
+</head>
+<body>
+<div class="note">
+  <b>印（黒い丸、直径 5 cm）</b>　点線で切り取って使います（白い縁を残してください）。<br>
+  <span class="screen-only">印刷は<b>「実際のサイズ」（100%）</b>で。刷ったら下の目盛りが 10 cm あるか、丸の直径が何 cm かを定規で確かめ、
+  その値を「持って動かす」のページに入れてください。<br><button onclick="print()">印刷する</button></span>
+</div>
+<div class="sheet">
+  <div class="cell"><div class="dot"></div></div>
+  <div class="cell"><div class="dot"></div></div>
+  <div class="cell"><div class="dot"></div></div>
+  <div class="cell"><div class="dot"></div></div>
+</div>
+<div class="ruler" id="ruler"></div>
+<div class="rl">↑ ここが 10 cm（1 cm ごとの目盛り）になっていれば、正しい大きさで刷れています</div>
+<script>
+  /* 目盛り（1 cm ごと、5 cm と 10 cm は長く） */
+  const r = document.getElementById('ruler');
+  for (let i = 0; i <= 10; i++) {
+    const t = document.createElement('i');
+    t.style.left = (i * 10) + 'mm';
+    if (i % 5 === 0) t.className = 'm';
+    r.appendChild(t);
+  }
+</script>
+</body>
+</html>

@@ -21,16 +21,19 @@ function check(name, ok, detail) {
   if (!ok) fails++;
 }
 
-/** 灰色の壁にピンクの印（中心 (180, 300)、半径 20 px）。360×640、30 fps、4 コマ（繰り返し流れる） */
-function makeY4m(file) {
+/** 灰色の壁にピンクの印（中心 (180, 300)、半径 20 px）。360×640、30 fps、4 コマ（繰り返し流れる）
+    black：茶色の机に白い紙（120×120）、その真ん中に黒い丸（半径 20 px） */
+function makeY4m(file, black) {
   const W = 360, H = 640, N = 4;
   const Y = Buffer.alloc(W * H), U = Buffer.alloc(W * H / 4), V = Buffer.alloc(W * H / 4);
   const yuv = (r, g, b) => [0.299 * r + 0.587 * g + 0.114 * b, -0.168736 * r - 0.331264 * g + 0.5 * b + 128, 0.5 * r - 0.418688 * g - 0.081312 * b + 128];
-  const bg = yuv(200, 202, 205), pk = yuv(255, 45, 111);
+  const bg = black ? yuv(120, 90, 60) : yuv(200, 202, 205), pk = black ? yuv(25, 25, 25) : yuv(255, 45, 111), paper = yuv(235, 235, 230);
   const inside = (x, y) => (x - 180) ** 2 + (y - 300) ** 2 <= 400;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) Y[y * W + x] = Math.round((inside(x, y) ? pk : bg)[0]);
+  const onPaper = (x, y) => black && Math.abs(x - 180) <= 60 && Math.abs(y - 300) <= 60;
+  const col = (x, y) => inside(x, y) ? pk : onPaper(x, y) ? paper : bg;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) Y[y * W + x] = Math.round(col(x, y)[0]);
   for (let y = 0; y < H / 2; y++) for (let x = 0; x < W / 2; x++) {
-    const c = inside(2 * x + 0.5, 2 * y + 0.5) ? pk : bg;
+    const c = col(2 * x + 0.5, 2 * y + 0.5);
     U[y * W / 2 + x] = Math.round(c[1]); V[y * W / 2 + x] = Math.round(c[2]);
   }
   const parts = [Buffer.from('YUV4MPEG2 W' + W + ' H' + H + ' F30:1 Ip A1:1 C420jpeg\n')];
@@ -38,11 +41,37 @@ function makeY4m(file) {
   fs.writeFileSync(file, Buffer.concat(parts));
 }
 
+/** 偽のカメラで、印をタップして見つかるか（黒い丸なら black） */
+async function camOnly(srv, black) {
+  const y4m = path.join(OUT, black ? 'mark-black.y4m' : 'mark.y4m');
+  makeY4m(y4m, black);
+  const b = await launch(['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--use-file-for-fake-video-capture=' + y4m]);
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2,
+    permissions: ['camera', 'accelerometer', 'gyroscope', 'magnetometer'] });
+  const pg = await ctx.newPage();
+  try {
+    await pg.goto(srv.url + 'hold-test.html');
+    await pg.click('#open');
+    await pg.waitForFunction(() => document.querySelector('#camVid').videoWidth > 0, null, { timeout: 10000 });
+    const vs = await pg.evaluate(() => { const v = document.querySelector('#camVid'); return { W: v.videoWidth, H: v.videoHeight }; });
+    const s = await pg.evaluate(([W, H]) => { const v = document.querySelector('#camVid'), r = v.getBoundingClientRect();
+      const p = HG.mark.videoToScreen(v, 180 * W / 360, 300 * H / 640); return { x: r.left + p.x, y: r.top + p.y }; }, [vs.W, vs.H]);
+    await pg.mouse.click(s.x, s.y);
+    await pg.waitForFunction(() => /見えています/.test(document.querySelector('#camHud').textContent), null, { timeout: 8000 });
+    const hud = await pg.textContent('#camHud');
+    const rpx = +(hud.match(/半径 (\d+) px/) || [0, 0])[1], want = 20 * vs.W / 360;
+    check('偽のカメラ：白い紙の黒い丸をタップすると「黒い丸」として見つかる（半径）', /黒い丸/.test(hud) && Math.abs(rpx - want) <= 2, hud.split('\n')[0]);
+    if (SHOTS) await pg.screenshot({ path: path.join(OUT, 'phone-hold-cam-black.png') });
+  } catch (e) { check('黒い丸：最後まで通る', false, e.message.split('\n')[0]); }
+  await ctx.close(); await b.close();
+}
+
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const y4m = path.join(OUT, 'mark.y4m');
   makeY4m(y4m);
   const srv = await serve(ROOT);
+  await camOnly(srv, true);
   const b = await launch(['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--use-file-for-fake-video-capture=' + y4m]);
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2,
     permissions: ['camera', 'accelerometer', 'gyroscope', 'magnetometer'] });
