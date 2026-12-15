@@ -333,5 +333,35 @@ console.log('\n[合成データ] 2台のカメラ・円錐振り子（L字 A4×2
   check('ステレオ：2台の間が狭いと悪くなる（見積もりの裏付け）', q(nar.rad, 0.9) > q(R.rad, 0.9), '');
 }
 
+/* ===== スマホ自身の加速度（sensor-test.html）=====
+   端末の座標 → 部屋の座標の回し方（motion.js）と、カメラの向き（overlay.js、three.js の旧
+   DeviceOrientationControls と同じ式）が、同じ回転になっているか。食い違うと、矢印が映像とずれる。 */
+console.log('\n[計算] スマホ自身の加速度：端末の座標 → 部屋の座標');
+{
+  globalThis.window = globalThis.window || globalThis;
+  require(ROOT + '/vendor/three-bundle.js');
+  require(ROOT + '/js/sensor/motion.js');
+  require(ROOT + '/js/sensor/overlay.js');
+  const M = HG.motion;
+  /* 静止時の「重力こみ」は上向き。どんな向きでも、部屋の座標に直すと真上 */
+  let worstUp = 0, worstCam = 0;
+  const rnd = HG.testdata.rng(5);
+  for (let i = 0; i < 500; i++) {
+    const a = rnd.u() * 360, b = rnd.u() * 360 - 180, g = rnd.u() * 180 - 90;
+    const col = v => M.earthFromDevice(v, a, b, g);
+    const ex = col({ x: 1, y: 0, z: 0 }), ey = col({ x: 0, y: 1, z: 0 }), ez = col({ x: 0, y: 0, z: 1 });
+    const up = { x: ex.z * 9.8, y: ey.z * 9.8, z: ez.z * 9.8 };          // 上向き 9.8 を端末の座標で
+    worstUp = Math.max(worstUp, M.angleFromUp(M.earthFromDevice(up, a, b, g)));
+    const q = HG.overlay.cameraQuaternion(a, b, g, 0);
+    [[{ x: 0, y: 0, z: -1 }, [0, 0, -1]], [{ x: 1, y: 0, z: 0 }, [1, 0, 0]], [{ x: 0, y: 1, z: 0 }, [0, 1, 0]]].forEach(([dv, cv]) => {
+      const w = new THREE.Vector3(cv[0], cv[1], cv[2]).applyQuaternion(q), m = M.threeFromEarth(M.earthFromDevice(dv, a, b, g));
+      worstCam = Math.max(worstCam, Math.hypot(w.x - m.x, w.y - m.y, w.z - m.z));
+    });
+  }
+  check('センサー：どの向きでも、重力こみの加速度は部屋の座標で真上', worstUp < 1e-6, '最大 ' + worstUp.toExponential(1) + '°（500 通り）');
+  check('センサー：カメラの向き（overlay.js）と部屋の座標（motion.js）が同じ回転', worstCam < 1e-9, '最大のずれ ' + worstCam.toExponential(1));
+  check('センサー：積分した位置のずれの見積もり ½·b·t²', Math.abs(M.driftCm(0.05, 3) - 22.5) < 1e-9, '0.05 m/s² で 3 秒 → ' + M.driftCm(0.05, 3).toFixed(1) + ' cm');
+}
+
 console.log(fails ? '\n' + fails + ' 件失敗' : '\nすべて通りました');
 process.exit(fails ? 1 : 0);

@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>センサーの確認</title>
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/hg3d.css">
+<link rel="stylesheet" href="css/sensor-test.css">
+</head>
+<body>
+<!-- =====================================================================
+     sensor-test.html — スマホ自身の加速度を AR で見られるかの確認
+
+     ar-test.html と同じ考え方：いちばん不確かなものを、作り込む前に実機で試す。
+     「スマホを動かして、その加速度ベクトルをカメラ映像の上に出す」（MotionsAR のブラウザ版）を
+     作るかどうか・どう作るかは、この結果で決める。
+
+       1. センサーが取れるか（許可・回数/秒）
+       2. 机に置いて 5 秒（ずれと揺らぎ → センサーだけで軌跡を描けるかの見積もり）
+       3. 傾けて止める（端末の座標 → 部屋の座標の変換が合っているか）
+       4. カメラ＋矢印（位置は追わず、向きだけ合わせる AR）
+       5. 位置の追跡（WebXR。iPhone の Safari には無いはず）
+
+     ★ センサーは https でしか使えない（iPhone は file:// では許可が出ない）。★
+     GitHub Pages の URL で開くこと。
+     ===================================================================== -->
+<div class="wrap">
+<header>
+  <div class="head-row">
+    <div>
+      <h1>センサーの確認</h1>
+      <div class="phase">スマホ自身の加速度を、カメラ映像の上に矢印で出せるかを確かめます</div>
+    </div>
+    <a class="ghost-link" href="3d.html">3D へ →</a>
+  </div>
+</header>
+
+<div class="card">
+  <h2>この端末</h2>
+  <table class="stat"><tbody id="dev"></tbody></table>
+  <div class="sub warn spaced-sm hide" id="insecure">このページは https で開いていないので、センサーとカメラが使えません。
+    GitHub Pages の URL（https://…）で開いてください。</div>
+</div>
+
+<div class="card st-case" id="c1">
+  <h2>1　センサーを使う</h2>
+  <div class="sub">iPhone では、ボタンを押したあとに「動作と方向へのアクセス」を<b>許可</b>してください。
+    3 秒間、値が何回届くかを数えます。</div>
+  <button id="perm" class="primary spaced">センサーを使う</button>
+  <table class="stat spaced"><tbody id="live"></tbody></table>
+  <div class="sub mono spaced-sm" id="r1"></div>
+</div>
+
+<div class="card st-case" id="c2">
+  <h2>2　机に置いて 5 秒</h2>
+  <div class="sub">スマホを<b>机に置いて手を離して</b>から押します。動かさないでください。
+    重力を引いた加速度に残る「ずれ」と「揺らぎ」を測ります。
+    ずれが残ると、加速度を2回積分して位置を出したとき ½×ずれ×時間² だけ位置がずれていきます。</div>
+  <button id="still" class="spaced" disabled>5 秒測る（3 秒後に始まります）</button>
+  <div class="sub mono spaced-sm" id="r2"></div>
+</div>
+
+<div class="card st-case" id="c3">
+  <h2>3　傾けて止める</h2>
+  <div class="sub">押してから 15 秒のあいだ、スマホをいろいろな向き（縦・横・斜め・画面を下）に傾けては、
+    1 秒ずつ止めてください。止めたときの「重力の向き」を部屋の座標に直して、<b>真上からの角度</b>を測ります。
+    向きの変換が合っていれば、どの向きで止めても 0° 付近になります（180° 付近なら上下が逆）。</div>
+  <button id="tilt" class="spaced" disabled>15 秒測る</button>
+  <div class="tilt-gauge spaced" id="tiltGauge"><span id="tiltNow">—</span></div>
+  <div class="sub mono spaced-sm" id="r3"></div>
+</div>
+
+<div class="card st-case" id="c4">
+  <h2>4　カメラ＋矢印</h2>
+  <div class="sub">カメラの映像に、いまの加速度（重力を引いたもの）を<b>橙の矢印</b>で重ねます。
+    スマホの位置は追わず、向きだけを合わせます（矢印はいつも画面の 50 cm 先に出ます。灰色の輪は水平面）。
+    スマホを持って<b>大きな円を描くように</b>動かしてみてください。</div>
+  <div class="row tight spaced">
+    <span class="sub">ならし</span>
+    <select id="smooth">
+      <option value="0">なし（届いた値そのまま）</option>
+      <option value="0.1" selected>0.1 秒の平均</option>
+      <option value="0.3">0.3 秒の平均</option>
+    </select>
+  </div>
+  <button id="camOn" class="primary spaced" disabled>カメラを開く</button>
+  <div class="sub mono spaced-sm" id="r4"></div>
+</div>
+
+<div class="card st-case" id="c5">
+  <h2>5　位置の追跡（WebXR）</h2>
+  <div class="sub">端末の位置（空間のどこにあるか）を追えると、MotionsAR のように空間に軌跡を残せます。
+    ブラウザで位置を追えるのは WebXR の AR だけです。押すと 8 秒だけ AR を開き、
+    そのあいだスマホを<b>ゆっくり 30 cm ほど</b>動かしてください。8 秒で自動で閉じます。</div>
+  <div class="sub mono spaced-sm" id="xrSupport"></div>
+  <button id="xrTry" class="spaced hide">8 秒だけ試す</button>
+  <div class="sub mono spaced-sm" id="r5"></div>
+</div>
+
+<div class="card">
+  <h2>結果の控え</h2>
+  <div class="sub spaced-sm">各カードの結果がここにまとまります。スクリーンショットか「コピー」で送ってください。</div>
+  <pre id="summary" class="mono summary"></pre>
+  <div class="row tight">
+    <button id="copySum" class="grow">コピー</button>
+    <button id="clearSum" class="ghost">結果を消す</button>
+  </div>
+</div>
+</div>
+
+<!-- 4 のカメラ画面（全画面）。映像の上に three.js の透明なキャンバスを重ねる -->
+<div id="camView" class="cam-view hide">
+  <video id="camVid" playsinline muted autoplay></video>
+  <canvas id="camCv"></canvas>
+  <div class="cam-hud mono" id="camHud"></div>
+  <div class="cam-bar">
+    <span class="sub cam-ask">円を描いたとき、矢印は</span>
+    <button data-ans="center">円の中心を向いた</button>
+    <button data-ans="other">中心を向かなかった</button>
+    <button data-ans="unsure">よく分からない</button>
+    <button id="camOff" class="ghost">閉じる</button>
+  </div>
+</div>
+
+<script src="vendor/three-bundle.js"></script>
+<script src="js/sensor/motion.js"></script>
+<script src="js/sensor/overlay.js"></script>
+<script src="js/sensor/sensor-test.js"></script>
+</body>
+</html>

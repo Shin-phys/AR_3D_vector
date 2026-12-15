@@ -18,10 +18,12 @@ function loadPlaywright() {
   throw new Error('Playwright が見つかりません。npm i -D playwright を実行してください。');
 }
 
-async function launch() {
+/** extra：足すコマンドライン（sensor.js の偽のカメラなど） */
+async function launch(extra) {
   const { chromium } = loadPlaywright();
   const exe = fs.existsSync('/opt/pw-browsers/chromium') ? '/opt/pw-browsers/chromium' : undefined;
-  return chromium.launch({ executablePath: exe, args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  return chromium.launch({ executablePath: exe,
+    args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'].concat(extra || []) });
 }
 
 /** リポジトリを http で配る（file:// では動画の画素が読めない場面があるため。GitHub Pages と同じ条件） */
