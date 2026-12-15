@@ -363,5 +363,52 @@ console.log('\n[計算] スマホ自身の加速度：端末の座標 → 部屋
   check('センサー：積分した位置のずれの見積もり ½·b·t²', Math.abs(M.driftCm(0.05, 3) - 22.5) < 1e-9, '0.05 m/s² で 3 秒 → ' + M.driftCm(0.05, 3).toFixed(1) + ' cm');
 }
 
+/* ===== 持って動かす（hold.js）=====
+   壁の印（直径 5 cm）から 70 cm、壁と平行な半径 15 cm の円を 1 秒に 1 周。
+   カメラ 30 fps（印の位置 σ=0.5 px、半径 σ=0.3 px）、センサー 60 回/秒（ずれ 0.05 m/s²、揺らぎ 0.02）、
+   センサーはカメラより 80 ms 進んでいる（カメラの映像は遅れて届く）体。 */
+console.log('\n[合成データ] 持って動かす：壁の印で位置、センサーで加速度');
+{
+  require(ROOT + '/js/sensor/hold.js');
+  const Hd = HG.hold;
+  const run = (o, fScale) => {
+    const d = HG.testdata.holdCircle(o);
+    const cam = { f: d.cam.f * (fScale || 1), cx: d.cam.cx, cy: d.cam.cy };
+    const pos = d.frames.map(f => Object.assign({ t: f.t }, Hd.phonePos(f, cam, d.Rm, f.o)));
+    const lag = Hd.estimateLag(pos, d.sens, 0.1, 0.3);
+    const st = Hd.stamps(pos, d.sens, 0.1, lag.lag);
+    const rad = pos.map(p => Math.hypot(p.x, p.y));
+    const mr = rad.reduce((s, v) => s + v, 0) / rad.length;
+    return { d: d, lag: lag, rErr: (mr - d.R) / d.R * 100, angPS: Hd.median(st.map(s => s.angPS)), angC: Hd.median(st.map(s => s.angC)),
+             worstC: Math.max.apply(null, st.map(s => s.angC)), n: st.length };
+  };
+  /* 印の見え方 → 位置 → 見え方 が元に戻る */
+  {
+    const d = HG.testdata.holdCircle({ wobble: 8 });
+    let worst = 0;
+    d.frames.slice(0, 50).forEach(f => {
+      const ob = Hd.observe(d.pos(f.t), d.cam, d.Rm, f.o), p = Hd.phonePos(ob, d.cam, d.Rm, f.o), q = d.pos(f.t);
+      worst = Math.max(worst, Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z));
+    });
+    check('持って動かす：印の見え方から位置が戻る（向きが揺れても）', worst < 1e-9, '最大のずれ ' + worst.toExponential(1) + ' m');
+  }
+  const r = run({});
+  check('持って動かす：カメラとセンサーの時刻のずれを ±10 ms で見つける', Math.abs(r.lag.lag - r.d.lag) < 0.01,
+        (r.lag.lag * 1000).toFixed(1) + ' ms（真値 ' + r.d.lag * 1000 + ' ms）');
+  check('持って動かす：円の半径を 3% 以内で', Math.abs(r.rErr) < 3, r.rErr.toFixed(2) + ' %');
+  check('持って動かす：位置からの加速度とセンサーの加速度がそろう（中央値 5° 以内）', r.angPS < 5, r.angPS.toFixed(2) + '°（' + r.n + ' 個）');
+  check('持って動かす：センサーの加速度が印（円の中心）を向く（中央値 5° 以内）', r.angC < 5, '中央値 ' + r.angC.toFixed(2) + '°、最大 ' + r.worstC.toFixed(2) + '°');
+  const rw = run({ wobble: 8 });
+  check('持って動かす：向きが ±8° 揺れても', rw.angC < 5 && Math.abs(rw.rErr) < 3, '半径 ' + rw.rErr.toFixed(2) + ' %、中心から ' + rw.angC.toFixed(2) + '°');
+  const rf = run({}, 1.15);
+  check('持って動かす：焦点距離が 15% ずれても横（円の面）は変わらない', Math.abs(rf.rErr) < 3 && rf.angC < 5, '半径 ' + rf.rErr.toFixed(2) + ' %');
+  /* 時刻のずれを直さないと（参考） */
+  {
+    const d = r.d, pos = d.frames.map(f => Object.assign({ t: f.t }, Hd.phonePos(f, d.cam, d.Rm, f.o)));
+    const st0 = Hd.stamps(pos, d.sens, 0.1, 0);
+    console.log('    参考 時刻のずれ 80 ms を直さないと：中心からの角 中央値 ' + Hd.median(st0.map(s => s.angC)).toFixed(1) + '°');
+  }
+}
+
 console.log(fails ? '\n' + fails + ' 件失敗' : '\nすべて通りました');
 process.exit(fails ? 1 : 0);

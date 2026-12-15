@@ -16,3 +16,17 @@
 .cam-bar button.picked{outline:3px solid #ffd400;}
 .cam-ask{color:#fff; width:100%;}
 .cam-bar button.ghost{color:#fff; border-color:rgba(255,255,255,.6); background:transparent;}
+
+/* hold-test.html（持って動かす） */
+.steps-list{margin:0; padding-left:1.3em;}
+.steps-list li{margin:4px 0;}
+.num{width:5em;}
+#markCv{pointer-events:none;}
+#camCv{pointer-events:auto;}
+.hold-view{position:relative; width:100%; aspect-ratio:1/1; max-height:70vh; border-radius:10px; overflow:hidden; background:#f4f6f9;}
+.hold-view canvas{width:100%; height:100%; display:block; touch-action:none;}
+.wrap-row{flex-wrap:wrap;}
+a.btn{display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:0 14px; border-radius:10px;
+      text-decoration:none; font-weight:700;}
+a.btn.primary{background:#0b6bcb; color:#fff;}
+a.btn img{width:1px; height:1px; position:absolute; opacity:0;}

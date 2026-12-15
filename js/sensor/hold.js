@@ -1,0 +1,186 @@
+/* =====================================================================
+   sensor/hold.js — 「持って動かす」：壁の印で位置、センサーで加速度
+
+   ★ 画面にも DOM にも触らない。★ tools/test/unit.js が node から直接読む。
+
+   ★ なぜ壁の印か ★
+   iPhone の Safari ではスマホの位置が取れない（WebXR が無い。sensor-test.html の 5）。
+   加速度を積分すると 3 秒で 20 cm 以上ずれる（同 2）。
+   そこで、スマホのカメラで壁の印（大きさの分かる色のシール）を写し続け、
+   「印から見てスマホがどこにあるか」をカメラで測る。加速度はセンサーで測る。
+   位置と加速度が別々の測定なので、「加速度が円の中心を向く」は本物の結果になる。
+   （「加速度と逆向きにずらして置く」は、どんな動きでも全部の矢印が1点を向く絵になるので採らない。2026-12-15）
+
+   ★ 位置の求め方 ★
+     印の見かけの半径 r（px）と本当の半径 R（m）から、奥行き z = f·R / r。
+     画面の中の位置 (u, v) から、カメラ座標の印 = ((u−cx)·R/r, (v−cy)·R/r, z)。
+       ← 横方向は R/r だけで決まり、焦点距離 f によらない（f が分からなくても横は正しい）。
+     カメラ座標（x 右・y 下・z 前）→ 端末の座標（x 右・y 上・z 手前）は (x, −y, −z)（縦持ちの背面カメラ）。
+     端末の座標 → 部屋の座標は向き（α β γ。motion.js）。スマホの位置＝ −（印の位置）。
+
+   ★ 位置から出す加速度と、センサーの加速度を比べる ★
+     位置から：間隔 Δt の3点で (r₊ − 2r₀ + r₋) / Δt²（＝ Δv / Δt。このアプリの Δv と同じもの）。
+     これは本当の加速度を [t−Δt, t+Δt] で三角形の重みで平均したものに等しい。
+     なのでセンサーの値も、同じ三角形の重みで平均してから比べる（triAvg）。ならしではなく、同じ量にそろえるため。
+
+   ★ 比べるのは壁に平行な面の中 ★
+     奥行き（印の見かけの大きさから）は、横（印の位置から）よりずっと粗い。
+     合成データ（印 33 px、半径の揺らぎ 0.3 px）で、奥行きの揺らぎは横の約 8 倍。
+     2回差分すると、位置からの加速度の奥行き成分は揺らぎで 15° ほど傾く。
+     なので角度（2つの加速度のなす角・円の中心へ向かう向き）は、壁の法線 n（印からスマホへの平均の向き）を
+     除いた面の中で測る。円の中心は「印」ではなく「印を通って壁に垂直な線」なので、中心へ向かう向きも同じく面の中で。
+
+   ★ カメラとセンサーの時刻のずれ ★
+     カメラの映像は数十〜百 ms 遅れて届く。1 秒に 1 周の円なら 0.1 s で 36° ずれるので、放っておけない。
+     位置から出した加速度とセンサーの加速度が最もよく重なる時刻のずれを探す（estimateLag）。
+   ===================================================================== */
+(function (HG) {
+  'use strict';
+
+  const M = HG.motion;
+
+  /** 部屋の座標（東・北・上）→ 端末の座標（earthFromDevice の逆＝転置） */
+  function deviceFromEarth(v, o) {
+    const ex = M.earthFromDevice({ x: 1, y: 0, z: 0 }, o.alpha, o.beta, o.gamma);
+    const ey = M.earthFromDevice({ x: 0, y: 1, z: 0 }, o.alpha, o.beta, o.gamma);
+    const ez = M.earthFromDevice({ x: 0, y: 0, z: 1 }, o.alpha, o.beta, o.gamma);
+    const d = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+    return { x: d(ex, v), y: d(ey, v), z: d(ez, v) };
+  }
+
+  /**
+   * 印の見え方 → スマホの位置（印が原点、three の世界：x 東・y 上・z 南）
+   * @param ob  {u, v, r}  画面の中の印の中心と半径（px）
+   * @param cam {f, cx, cy}
+   * @param R   印の本当の半径（m）
+   * @param o   向き {alpha, beta, gamma}（度）
+   */
+  function phonePos(ob, cam, R, o) {
+    const k = R / ob.r;
+    const c = { x: (ob.u - cam.cx) * k, y: (ob.v - cam.cy) * k, z: cam.f * k };     // カメラ座標の印
+    const dev = { x: c.x, y: -c.y, z: -c.z };                                          // 端末の座標
+    const e = M.earthFromDevice(dev, o.alpha, o.beta, o.gamma);
+    const w = M.threeFromEarth(e);
+    return { x: -w.x, y: -w.y, z: -w.z, depth: c.z };
+  }
+
+  /** 部屋の座標の点を、カメラの画面に写す（テスト用。phonePos の逆） */
+  function observe(p, cam, R, o) {
+    const w = { x: -p.x, y: -p.y, z: -p.z };                 // スマホから見た印（three）
+    const e = { x: w.x, y: -w.z, z: w.y };                    // three → 地面（東・北・上）
+    const dev = deviceFromEarth(e, o);
+    const c = { x: dev.x, y: -dev.y, z: -dev.z };
+    return { u: cam.cx + cam.f * c.x / c.z, v: cam.cy + cam.f * c.y / c.z, r: cam.f * R / c.z };
+  }
+
+  /** 時刻順の列を t で直線補間（{t, x, y, z}）。外なら null */
+  function interp(list, t) {
+    const n = list.length;
+    if (n < 2 || t < list[0].t || t > list[n - 1].t) return null;
+    let lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (list[m].t <= t) lo = m; else hi = m; }
+    const a = list[lo], b = list[hi], u = b.t > a.t ? (t - a.t) / (b.t - a.t) : 0;
+    return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, z: a.z + (b.z - a.z) * u };
+  }
+
+  /**
+   * センサーの加速度を [t−h, t+h] で三角形の重み（1 − |s−t|/h）で平均する。
+   * 位置の3点から出した (r₊ − 2r₀ + r₋)/h² と同じ量になる。
+   */
+  function triAvg(samples, t, h) {
+    let sw = 0, x = 0, y = 0, z = 0;
+    let lo = 0, hi = samples.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (samples[m].t < t - h) lo = m + 1; else hi = m; }
+    for (let i = lo; i < samples.length && samples[i].t <= t + h; i++) {
+      const w = 1 - Math.abs(samples[i].t - t) / h;
+      if (w <= 0) continue;
+      sw += w; x += w * samples[i].x; y += w * samples[i].y; z += w * samples[i].z;
+    }
+    return sw ? { x: x / sw, y: y / sw, z: z / sw } : null;
+  }
+
+  /** 位置の列から、間隔 h の3点で加速度（Δv/Δt） */
+  function accFromPos(pos, t, h) {
+    const a = interp(pos, t - h), b = interp(pos, t), c = interp(pos, t + h);
+    if (!a || !b || !c) return null;
+    return { x: (a.x - 2 * b.x + c.x) / (h * h), y: (a.y - 2 * b.y + c.y) / (h * h), z: (a.z - 2 * b.z + c.z) / (h * h) };
+  }
+
+  /**
+   * カメラとセンサーの時刻のずれ（センサーの時刻 = カメラの時刻 + lag）。
+   * 位置から出した加速度とセンサーの加速度の差（二乗の和）が最小になる lag を ±range で探す。
+   */
+  function estimateLag(pos, sens, h, range) {
+    h = h || 0.1; range = range || 0.3;
+    const P = inPlane(normal(pos));
+    const t0 = pos[0].t + h, t1 = pos[pos.length - 1].t - h;
+    const ts = [];
+    for (let t = t0; t <= t1; t += 1 / 60) ts.push(t);
+    const acc = ts.map(t => accFromPos(pos, t, h));
+    const cost = lag => {
+      let s = 0, n = 0;
+      ts.forEach((t, i) => {
+        let a = acc[i], b = triAvg(sens, t + lag, h);
+        if (!a || !b) return;
+        a = P(a); b = P(b);
+        s += (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2; n++;
+      });
+      return n > ts.length * 0.6 ? s / n : Infinity;
+    };
+    let best = { lag: 0, cost: Infinity };
+    for (let l = -range; l <= range + 1e-9; l += 0.005) { const c = cost(l); if (c < best.cost) best = { lag: l, cost: c }; }
+    for (let l = best.lag - 0.005; l <= best.lag + 0.005 + 1e-9; l += 0.0005) { const c = cost(l); if (c < best.cost) best = { lag: l, cost: c }; }
+    return { lag: best.lag, rms: Math.sqrt(best.cost) };
+  }
+
+  const ang = (a, b) => {
+    const la = Math.hypot(a.x, a.y, a.z), lb = Math.hypot(b.x, b.y, b.z);
+    if (!la || !lb) return NaN;
+    return Math.acos(Math.max(-1, Math.min(1, (a.x * b.x + a.y * b.y + a.z * b.z) / la / lb))) * 180 / Math.PI;
+  };
+
+  /**
+   * スタンプ（等間隔 h のコマ）。それぞれに位置・位置からの加速度・センサーの加速度。
+   * @returns [{t, p, aPos, aSens, angPS（2つの加速度のなす角）, angC（センサーの加速度と、印＝原点へ向かう向きの角）}]
+   */
+  function stamps(pos, sens, h, lag) {
+    const out = [];
+    const P = inPlane(normal(pos));
+    for (let t = pos[0].t + h; t <= pos[pos.length - 1].t - h + 1e-9; t += h) {
+      const p = interp(pos, t);
+      const aPos = accFromPos(pos, t, h), aSens = triAvg(sens, t + lag, h);
+      if (!p || !aPos || !aSens) continue;
+      out.push({ t: t, p: p, aPos: aPos, aSens: aSens, angPS: ang(P(aPos), P(aSens)), angC: ang(P(aSens), P({ x: -p.x, y: -p.y, z: -p.z })) });
+    }
+    return out;
+  }
+
+  /** 壁の法線：印からスマホへの平均の向き */
+  function normal(pos) {
+    let x = 0, y = 0, z = 0;
+    pos.forEach(p => { x += p.x; y += p.y; z += p.z; });
+    const L = Math.hypot(x, y, z) || 1;
+    return { x: x / L, y: y / L, z: z / L };
+  }
+  /** n の成分を除く（壁に平行な面へ） */
+  function inPlane(n) {
+    return v => { const k = v.x * n.x + v.y * n.y + v.z * n.z; return { x: v.x - k * n.x, y: v.y - k * n.y, z: v.z - k * n.z }; };
+  }
+
+  /** 中央値 */
+  function median(a) { const s = a.filter(v => !isNaN(v)).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; }
+
+  /**
+   * 見せやすい向きに回す：鉛直軸のまわりに回して、印からスマホへの向き（水平成分の平均）を +z（手前）にする。
+   * 原点は印のまま。回すだけなので、角度も大きさも変わらない。
+   */
+  function facing(pos) {
+    let x = 0, z = 0;
+    pos.forEach(p => { x += p.x; z += p.z; });
+    const th = Math.atan2(x, z);           // +z からの角
+    const c = Math.cos(-th), s = Math.sin(-th);
+    return v => ({ x: c * v.x + s * v.z, y: v.y, z: -s * v.x + c * v.z });
+  }
+
+  HG.hold = { deviceFromEarth, phonePos, observe, interp, triAvg, accFromPos, estimateLag, stamps, median, facing, ang, normal, inPlane };
+})(typeof window !== 'undefined' ? (window.HG = window.HG || {}) : (globalThis.HG = globalThis.HG || {}));

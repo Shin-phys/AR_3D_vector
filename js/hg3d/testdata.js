@@ -193,5 +193,37 @@
     return { cam1: c1, cam2: c2, ref: ref, off: off, truth: pos, axis: { x: c.x, z: c.z }, R: R, T: 2 * Math.PI / w, c: c };
   }
 
-  HG.testdata = { rng, camera, circle, projectile, stereoConical };
+  /**
+   * 「持って動かす」：壁の印のまわりで、スマホを壁と平行な円に動かす（hold.js の確かめ用）。
+   * three の世界（x 東・y 上・z 南）。印が原点、スマホは z = dist の面で半径 R の円。
+   * カメラは北（印のほう）を向く：向き {alpha: 0, beta: 90, gamma: 0}。wobble（度）だけ向きが揺れる。
+   * センサーの時刻 = カメラの時刻 + lag（カメラの映像は遅れて届く）。
+   */
+  function holdCircle(o) {
+    o = o || {};
+    const g = rng(o.seed || 7);
+    const R = o.R || 0.15, dist = o.dist || 0.7, T = o.T || 1.0, w = 2 * Math.PI / T, dur = o.dur || 6;
+    const lag = o.lag === undefined ? 0.08 : o.lag, wob = o.wobble || 0;
+    const W = 720, H = 1280, f = 0.73 * 1280;
+    const cam = { f: f, cx: W / 2, cy: H / 2 };
+    const Rm = (o.markD || 0.05) / 2;
+    const pos = t => ({ x: R * Math.cos(w * t), y: R * Math.sin(w * t), z: dist });
+    const acc = t => ({ x: -w * w * R * Math.cos(w * t), y: -w * w * R * Math.sin(w * t), z: 0 });
+    const orient = t => ({ alpha: wob * Math.sin(1.3 * t), beta: 90 + wob * Math.sin(0.9 * t + 1), gamma: wob * Math.sin(1.7 * t + 2) });
+    const frames = [];
+    for (let i = 0; i * (1 / 30) <= dur; i++) {
+      const t = i / 30 + (g.u() - 0.5) * 0.004;
+      const ob = HG.hold.observe(pos(t), cam, Rm, orient(t));
+      frames.push({ t: t, u: ob.u + 0.5 * g.gauss(), v: ob.v + 0.5 * g.gauss(), r: ob.r + 0.3 * g.gauss(), o: orient(t) });
+    }
+    const sens = [];
+    for (let i = 0; i * (1 / 60) <= dur; i++) {
+      const t = i / 60;                                   // 実時刻
+      const a = acc(t);
+      sens.push({ t: t + lag, x: a.x + 0.03 + 0.02 * g.gauss(), y: a.y - 0.04 + 0.02 * g.gauss(), z: a.z + 0.02 * g.gauss() });
+    }
+    return { frames: frames, sens: sens, cam: cam, Rm: Rm, R: R, lag: lag, pos: pos, W: W, H: H };
+  }
+
+  HG.testdata = { rng, camera, circle, projectile, stereoConical, holdCircle };
 })(typeof window !== 'undefined' ? (window.HG = window.HG || {}) : (globalThis.HG = globalThis.HG || {}));

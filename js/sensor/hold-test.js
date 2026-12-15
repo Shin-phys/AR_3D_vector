@@ -1,0 +1,306 @@
+/* =====================================================================
+   sensor/hold-test.js — hold-test.html の流れ
+
+   カメラを開く → 印をタップ（色）→ 記録（センサーと印の位置を同時に）→ 計算 → 3D・AR
+   計算は hold.js、印の追跡は mark.js、カメラの上の矢印は overlay.js。
+   ===================================================================== */
+(function (HG) {
+  'use strict';
+
+  const $ = s => document.querySelector(s);
+  const M = HG.motion, Hd = HG.hold;
+  const COLORS = { sens: '#8a3ffc', pos: '#ff7a00', stamp: '#ff2d6f', all: '#9aa3ae', mark: '#12161c', wall: '#dfe5ec' };
+
+  /* ---------- 符号（sensor-test.html の結果。無ければ端末で決める） ----------
+     iPhone の Safari（iOS 18.7）は、重力こみ・重力を引いた値の両方が仕様と上下逆（2026-12-15、実機）。 */
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let signA = ios ? -1 : 1, signSrc = ios ? 'iPhone の Safari で確かめた値（逆）' : '仕様どおりとみなす';
+  try {
+    const v = localStorage.getItem('hg3d-sensor-test-signA');
+    if (v === '1' || v === '-1') { signA = +v; signSrc = 'センサーの確認（3b）の結果'; }
+  } catch (e) { /* 無くても動く */ }
+
+  /* ---------- センサー ---------- */
+  const now = { a: null, orient: null };
+  let rec = null;          // 記録中 { t0, until, frames:[], sens:[], tries }
+  function aThree() {
+    if (!now.a || !now.orient) return null;
+    const o = now.orient, k = signA;
+    return M.threeFromEarth(M.earthFromDevice({ x: k * now.a.x, y: k * now.a.y, z: k * now.a.z }, o.alpha, o.beta, o.gamma));
+  }
+  function onMotion(e) {
+    const a = e.acceleration;
+    now.a = a && a.x !== null ? { x: a.x, y: a.y, z: a.z } : null;
+    if (rec) { const v = aThree(); if (v) rec.sens.push({ t: e.timeStamp / 1000, x: v.x, y: v.y, z: v.z }); }
+    lastA = aThree() || lastA;
+  }
+  let lastA = null;
+  function onOrient(e) { if (e.beta !== null) now.orient = { alpha: e.alpha || 0, beta: e.beta, gamma: e.gamma }; }
+
+  async function permit() {
+    const ask = async C => (C && typeof C.requestPermission === 'function') ? C.requestPermission() : 'granted';
+    try {
+      const m = await ask(window.DeviceMotionEvent), o = await ask(window.DeviceOrientationEvent);
+      if (m !== 'granted' || o !== 'granted') return false;
+    } catch (e) { return false; }
+    addEventListener('devicemotion', onMotion);
+    addEventListener('deviceorientation', onOrient);
+    return true;
+  }
+
+  /* ---------- カメラ ---------- */
+  let stream = null, mk = null, loopOn = false;
+  async function open() {
+    if (!await permit()) { alert('センサーが許可されませんでした。Safari を閉じて開き直すと、もう一度聞かれます。'); return; }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    } catch (e) { alert('カメラを開けませんでした（' + e.name + '）'); return; }
+    const v = $('#camVid');
+    v.srcObject = stream;
+    await v.play().catch(() => {});
+    $('#camView').classList.remove('hide');
+    mk = HG.mark.create(v);
+    HG.overlay.open($('#camCv'), () => ({ orient: now.orient, screen: 0, aRoom: lastA }));
+    loopOn = true;
+    frameLoop();
+  }
+  function close() {
+    loopOn = false; rec = null;
+    HG.overlay.close();
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null;
+    $('#camView').classList.add('hide');
+  }
+
+  /** 毎コマ：印を探して、輪を描いて、記録中なら控える */
+  function frameLoop() {
+    const v = $('#camVid');
+    const next = cb => (v.requestVideoFrameCallback ? v.requestVideoFrameCallback(cb) : requestAnimationFrame(t => cb(t, null)));
+    next(function step(nowMs, md) {
+      if (!loopOn) return;
+      const ob = mk.state.target ? mk.find() : null;
+      drawRing(ob);
+      if (rec) {
+        rec.tries++;
+        /* 時刻はコマが撮られた時刻があればそれ、無ければ届いた時刻（ずれは後で estimateLag が直す） */
+        const t = ((md && md.captureTime) || nowMs) / 1000;
+        if (ob && now.orient) rec.frames.push({ t: t, u: ob.u, v: ob.v, r: ob.r, o: Object.assign({}, now.orient) });
+        if (performance.now() >= rec.until) finish();
+      }
+      hud(ob);
+      next(step);
+    });
+  }
+
+  function drawRing(ob) {
+    const cv = $('#markCv'), v = $('#camVid');
+    const dpr = devicePixelRatio || 1;
+    if (cv.width !== cv.clientWidth * dpr) { cv.width = cv.clientWidth * dpr; cv.height = cv.clientHeight * dpr; }
+    const g = cv.getContext('2d');
+    g.clearRect(0, 0, cv.width, cv.height);
+    if (!ob) return;
+    const s = HG.mark.videoToScreen(v, ob.u, ob.v);
+    g.strokeStyle = rec ? '#ffd400' : '#00e0ff';
+    g.lineWidth = 3 * dpr;
+    g.beginPath(); g.arc(s.x * dpr, s.y * dpr, ob.r * s.k * dpr + 6 * dpr, 0, Math.PI * 2); g.stroke();
+  }
+
+  function cam() {
+    const v = $('#camVid'), W = v.videoWidth, H = v.videoHeight;
+    /* 焦点距離は「スマホの標準カメラ」の画角から（geom.js fallbackF と同じ）。横の位置には効かない（hold.js） */
+    return { f: 0.73 * Math.max(W, H), cx: W / 2, cy: H / 2, W: W, H: H };
+  }
+  const markR = () => Math.max(0.005, (+$('#markD').value || 5) / 200);
+
+  function hud(ob) {
+    const c = cam();
+    const portrait = c.H >= c.W;
+    let t = '';
+    if (!mk.state.target) t = '印をタップして色を決めてください';
+    else if (!ob) t = '印を探しています…';
+    else t = '印：見えています（距離 約 ' + Math.round(c.f * markR() / ob.r * 100) + ' cm、半径 ' + ob.r.toFixed(0) + ' px）';
+    if (!portrait) t += '\n★縦持ちにしてください';
+    if (rec) t += '\n記録中：あと ' + Math.max(0, (rec.until - performance.now()) / 1000).toFixed(1) + ' 秒';
+    $('#camHud').textContent = t;
+    $('#rec').disabled = !(ob && portrait) || !!rec;
+    $('#camHint').textContent = !mk.state.target ? '画面の印をタップして、色を決めてください'
+      : rec ? '向きを変えずに、印のまわりで円（または往復）を描いてください'
+      : '印に輪が付いたら「記録」。向きを変えずに動かします';
+  }
+
+  function start() {
+    rec = { t0: performance.now(), until: performance.now() + (+$('#dur').value) * 1000, frames: [], sens: [], tries: 0 };
+  }
+
+  /* ---------- 計算と結果 ---------- */
+  let result = null;
+  function finish() {
+    const r = rec; rec = null;
+    const c = cam();
+    close();
+    const R = markR();
+    if (r.frames.length < 20 || r.sens.length < 40) {
+      $('#resCard').classList.remove('hide');
+      $('#resText').innerHTML = '<span class="warn">印の見えたコマが少なすぎました（' + r.frames.length + ' コマ）。</span>' +
+        '明るい場所で、印が画面から外れないように、もう一度どうぞ。';
+      return;
+    }
+    const pos = r.frames.map(f => Object.assign({ t: f.t }, Hd.phonePos(f, c, R, f.o)));
+    const lag = Hd.estimateLag(pos, r.sens, 0.1, 0.3);
+    /* 見やすい向きへ回す（鉛直軸のまわりだけ。位置もセンサーの加速度も同じだけ） */
+    const F = Hd.facing(pos);
+    const P = pos.map(p => Object.assign({ t: p.t }, F(p)));
+    const S = r.sens.map(s => Object.assign({ t: s.t }, F(s)));
+    result = { pos: P, sens: S, lag: lag, found: r.frames.length / Math.max(1, r.tries), cam: c, R: R,
+               kind: (document.querySelector('[name=kind]:checked') || {}).value || 'circle' };
+    $('#resCard').classList.remove('hide');
+    render();
+    $('#resCard').scrollIntoView({ behavior: 'smooth' });
+  }
+
+  /* ---------- 3D ---------- */
+  let r3 = null;
+  function view3d() {
+    if (r3) return r3;
+    const cv = $('#resCv');
+    const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: false });
+    renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+    renderer.setClearColor(0xf4f6f9);
+    const scene = new THREE.Scene();
+    scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+    const dl = new THREE.DirectionalLight(0xffffff, 1.1); dl.position.set(0.5, 1, 0.8); scene.add(dl);
+    const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 20);
+    const ctl = new THREE.OrbitControls(camera, cv);
+    ctl.enableDamping = true;
+    const fit = () => { const w = cv.clientWidth, h = cv.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
+    addEventListener('resize', fit);
+    fit();
+    const loop = () => { requestAnimationFrame(loop); ctl.update(); renderer.render(scene, camera); };
+    loop();
+    r3 = { renderer, scene, camera, ctl, group: null, fit };
+    return r3;
+  }
+
+  /** 結果の中身（ビューアと AR で同じもの。meshes.js の部品＝全部 Mesh） */
+  function build(st, scale) {
+    const Mh = HG.mesh, res = result;
+    const g = new THREE.Group();
+    /* 壁（z = 0 の面）と印 */
+    let ext = 0.1;
+    res.pos.forEach(p => { ext = Math.max(ext, Math.abs(p.x), Math.abs(p.y)); });
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(ext * 2.6, ext * 2.6), Mh.mat(COLORS.wall, 0.5).clone());
+    wall.material.side = THREE.DoubleSide; wall.material.depthWrite = false;
+    g.add(wall);
+    g.add(Mh.disc({ x: 0, y: 0, z: 0.002 }, res.R, 'z', COLORS.mark));
+    /* 全部のコマの位置（小さな灰色の点） */
+    /* 数が多いので粗い球にする（AR のファイルが大きくなりすぎないように。細かい球だと 8 秒で 7 MB になった） */
+    if ($('#lyAll').checked) {
+      const geo = new THREE.SphereGeometry(0.002, 6, 4), m = Mh.mat(COLORS.all);
+      res.pos.forEach((p, i) => { if (i % 2 === 0) { const b = new THREE.Mesh(geo.clone(), m); b.position.set(p.x, p.y, p.z); g.add(b); } });
+    }
+    /* スタンプ：位置と矢印 */
+    const stampGeo = new THREE.SphereGeometry(0.006, 12, 8);
+    st.forEach(s => {
+      const sb = new THREE.Mesh(stampGeo.clone(), Mh.mat(COLORS.stamp)); sb.position.set(s.p.x, s.p.y, s.p.z); g.add(sb);
+      if ($('#lySens').checked) g.add(Mh.arrow(s.p, mul(s.aSens, scale), COLORS.sens, 0.0018));
+      if ($('#lyPos').checked) g.add(Mh.arrow(s.p, mul(s.aPos, scale), COLORS.pos, 0.0018));
+    });
+    return g;
+  }
+  const mul = (v, k) => ({ x: v.x * k, y: v.y * k, z: v.z * k });
+
+  function render() {
+    if (!result) return;
+    const h = +$('#step').value, scale = +$('#scale').value;
+    const st = Hd.stamps(result.pos, result.sens, h, result.lag.lag);
+    const V = view3d();
+    if (V.group) { V.scene.remove(V.group); HG.mesh.dispose(V.group); }
+    V.group = build(st, scale);
+    V.scene.add(V.group);
+    if (!V.placed) { setView('front'); V.placed = true; }
+    /* 数字 */
+    const rad = result.pos.map(p => Math.hypot(p.x, p.y));
+    const mr = rad.reduce((a, b) => a + b, 0) / rad.length;
+    const depth = result.pos.reduce((a, p) => a + p.z, 0) / result.pos.length;
+    const mPS = Hd.median(st.map(s => s.angPS)), mC = Hd.median(st.map(s => s.angC));
+    const lines = [
+      '印の見えたコマ ' + Math.round(result.found * 100) + ' %（' + result.pos.length + ' コマ）、印からの距離 平均 ' + (depth * 100).toFixed(0) + ' cm',
+      'カメラとセンサーの時刻のずれ ' + (result.lag.lag * 1000).toFixed(0) + ' ms（直してから比べています）',
+      (result.kind === 'circle' ? '円の半径（印から、壁に平行な面で） 平均 ' : '印からの距離（壁に平行な面で） 平均 ') + (mr * 100).toFixed(1) + ' cm',
+      'センサーの加速度と、位置から出した加速度のなす角：中央値 ' + mPS.toFixed(1) + '°（' + st.length + ' 個）',
+      'センサーの加速度と、印（円の中心）へ向かう向きのなす角：中央値 ' + mC.toFixed(1) + '°'
+    ];
+    $('#resText').innerHTML = lines.map(l => '<div>' + l + '</div>').join('') +
+      '<div class="spaced-sm">角度は壁に平行な面の中で測っています（奥行きは印の見かけの大きさから出すので、横より粗い）。</div>';
+    summaryText = ['持って動かす（壁の印） ' + new Date().toLocaleDateString('sv-SE'), 'UA: ' + navigator.userAgent,
+      '印の直径 ' + (result.R * 200).toFixed(1) + ' cm、動き ' + (result.kind === 'circle' ? '円' : '往復') + '、符号 ' + signA + '（' + signSrc + '）',
+      '映像 ' + result.cam.W + '×' + result.cam.H, 'スタンプの間隔 ' + h + ' 秒'].concat(lines).join('\n');
+    $('#summary').textContent = summaryText;
+    try { localStorage.setItem('hg3d-hold-test', summaryText); } catch (e) { /* 残せなくても動く */ }
+    makeAR();
+  }
+  let summaryText = '';
+
+  function setView(kind) {
+    const V = view3d(), res = result;
+    if (!res) return;
+    let cx = 0, cy = 0, cz = 0;
+    res.pos.forEach(p => { cx += p.x; cy += p.y; cz += p.z; });
+    const n = res.pos.length;
+    /* 見る中心は動きの真ん中（壁から離れたところ）。上や横から見るときは壁まで入るよう、壁との中間 */
+    const c = new THREE.Vector3(cx / n, cy / n, kind === 'front' ? cz / n : cz / n * 0.5);
+    let ext = 0.1;
+    res.pos.forEach(p => { ext = Math.max(ext, Math.abs(p.x), Math.abs(p.y)); });
+    const d = kind === 'front' ? ext * 5 : Math.max(ext * 5, cz / n * 1.6);
+    const dir = kind === 'top' ? new THREE.Vector3(0, 1, 0.001) : kind === 'side' ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
+    V.ctl.target.copy(c);
+    V.camera.position.copy(c.clone().add(dir.multiplyScalar(d)));
+    V.camera.lookAt(c);
+  }
+
+  /* ---------- AR（iPhone の Quick Look。実物大で、壁ごと机に立てる） ---------- */
+  let arUrl = null, arTimer = 0;
+  function makeAR() {
+    clearTimeout(arTimer);
+    arTimer = setTimeout(async () => {
+      if (!HG.ar.quickLookSupported()) {
+        $('#arLink').classList.add('hide');
+        $('#arNote').textContent = 'AR は iPhone / iPad の Safari で開けます。';
+        return;
+      }
+      $('#arNote').textContent = 'AR を用意しています…';
+      try {
+        const V = view3d();
+        const blob = await HG.ar.toUSDZ(HG.ar.exportScene(V.group, 1));
+        if (arUrl) URL.revokeObjectURL(arUrl);
+        arUrl = URL.createObjectURL(blob);
+        $('#arLink').href = arUrl + '#allowsContentScaling=1';
+        $('#arLink').classList.remove('hide');
+        $('#arNote').textContent = '壁の面が机に立った形で置かれます（実物大）。';
+      } catch (e) { $('#arNote').textContent = 'AR のファイルを作れませんでした（' + e.message + '）'; }
+    }, 300);
+  }
+
+  /* ---------- 配線 ---------- */
+  $('#signInfo').textContent = '加速度の符号：' + (signA < 0 ? '反転して使う' : 'そのまま使う') + '（' + signSrc + '）';
+  $('#insecure').classList.toggle('hide', !!window.isSecureContext);
+  $('#open').onclick = open;
+  $('#camOff').onclick = close;
+  $('#rec').onclick = start;
+  $('#camView').addEventListener('pointerdown', e => {
+    if (e.target.closest('.cam-bar') || !mk || rec) return;
+    const rect = $('#camVid').getBoundingClientRect();
+    mk.pick(e.clientX - rect.left, e.clientY - rect.top);
+  });
+  ['#lySens', '#lyPos', '#lyAll', '#step', '#scale'].forEach(s => { $(s).onchange = render; });
+  document.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => setView(b.dataset.view); });
+  $('#copySum').onclick = () => { if (navigator.clipboard) navigator.clipboard.writeText($('#summary').textContent).then(() => { $('#copySum').textContent = 'コピーしました'; }); };
+  try { $('#summary').textContent = localStorage.getItem('hg3d-hold-test') || ''; } catch (e) { /* 無くても動く */ }
+
+  /* テスト用（tools/test/hold.js） */
+  HG.holdTest = { now: now, result: () => result, signA: () => signA, group: () => (r3 ? r3.group : null), _finishWith: (frames, sens, c) => {
+    rec = { frames: frames, sens: sens, tries: frames.length, until: 0 };
+    const cam0 = cam; cam = () => c; finish(); cam = cam0;
+  } };
+})(window.HG = window.HG || {});
