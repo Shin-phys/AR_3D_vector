@@ -121,6 +121,7 @@
     const ts = [];
     for (let t = t0; t <= t1; t += 1 / 60) ts.push(t);
     const acc = ts.map(t => accFromPos(pos, t, h));
+    const nAcc = acc.filter(Boolean).length;
     const cost = lag => {
       let s = 0, n = 0;
       ts.forEach((t, i) => {
@@ -129,7 +130,8 @@
         a = P(a); b = P(b);
         s += (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2; n++;
       });
-      return n > ts.length * 0.6 ? s / n : Infinity;
+      /* 印が外れて位置の無い時刻は数えない（位置のある時刻の 6 割以上で比べられれば可） */
+      return n > nAcc * 0.6 ? s / n : Infinity;
     };
     let best = { lag: 0, cost: Infinity };
     for (let l = -range; l <= range + 1e-9; l += 0.005) { const c = cost(l); if (c < best.cost) best = { lag: l, cost: c }; }
