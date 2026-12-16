@@ -35,17 +35,10 @@
 
 <div class="card">
   <h2>やり方</h2>
-  <ol class="sub steps-list">
-    <li><b>丸い印</b>を、<b>壁に貼るか、机に置きます</b>。白い紙に印刷した<b>黒い丸</b>でも、色紙を丸く切ったもの（蛍光ピンクなど）でも構いません。
-      定規で測った<b>直径</b>を下に入れてください（直径 5 cm くらいが使いやすい）。黒い丸なら、まわりに白い縁を残します。
-      <a href="mark-print.html">黒い丸を印刷する</a></li>
-    <li>「カメラを開く」を押し、<b>縦持ち</b>で 50 cm〜1 m 離れてカメラを印に向け、画面の<b>印をタップ</b>します（黒っぽい所なら「黒い丸」、鮮やかな色なら「色の印」として追います）。</li>
-    <li>「記録」を押すと 2 秒後に始まります。そのあいだに動かし始め、スマホの<b>向きを変えずに</b>、印のまわりで円を描きます
-      （壁なら壁と平行な円、机なら上から見下ろして水平な円。直径 30 cm くらい）。
-      <b>速く回す必要はありません</b>。1周 1〜2 秒で、滑らかに回せる速さで。矢印の長さは表示の倍率で伸ばせます。
-      何周回っても、あとで「使う区間」で1周ぶんを選べます。
-      往復（行ったり来たり）でも構いません。印が画面から外れないように。</li>
-    <li>終わると、動いた場所に加速度の矢印が並びます。3D で回して見たり、AR で机の上に置いたりできます。</li>
+  <ol class="steps-list">
+    <li>机か壁に<b>丸い印</b>を置き、直径を入れる（<a href="mark-print.html">黒い丸を印刷</a>）</li>
+    <li>「カメラを開く」→ 画面の<b>印をタップ</b></li>
+    <li>「記録」→ 2 秒後から、スマホの<b>向きを変えずに</b>印のまわりで円を描く</li>
   </ol>
   <div class="row tight spaced">
     <span class="sub">印の直径</span>
@@ -58,14 +51,26 @@
     <label class="chk"><input type="radio" name="kind" value="circle" checked> 円</label>
     <label class="chk"><input type="radio" name="kind" value="back"> 往復</label>
   </div>
-  <div class="sub mono spaced-sm" id="signInfo"></div>
   <div class="sub warn spaced-sm hide" id="insecure">https で開いていないので、センサーとカメラが使えません。GitHub Pages の URL で開いてください。</div>
   <button id="open" class="primary spaced">カメラを開く</button>
+  <details class="sub spaced">
+    <summary>くわしく（印・動かし方のコツ）</summary>
+    <ul class="steps-list">
+      <li>印は、白い紙に印刷した<b>黒い丸</b>（まわりに白い縁を残す）か、鮮やかな色紙を丸く切ったもの。定規で測った直径を入れます。5 cm くらいが使いやすい。</li>
+      <li>縦持ちで、印から 40 cm〜1 m 離れます。机なら上から見下ろして水平な円、壁なら壁と平行な円。</li>
+      <li><b>大きさの目安：直径 30 cm、1周 1〜1.5 秒。</b>ゆっくり・小さすぎると加速度が小さく（0.5 m/s² 以下）、向きがぶれます。</li>
+      <li><b>手首を回さない。</b>スマホの向きが変わると、レンズとセンサーの場所の違い（数 cm）で加速度がずれます。</li>
+      <li>何周回っても、あとで「使う区間」で1周ぶんを選べます。往復（行ったり来たり）でも構いません。</li>
+      <li class="mono" id="signInfo"></li>
+    </ul>
+  </details>
 </div>
 
 <div class="card hide" id="resCard">
   <h2>結果</h2>
-  <div class="sub" id="resText"></div>
+  <div id="resWarn" class="warn sub"></div>
+  <div id="resKey" class="res-key"></div>
+  <div class="row tight spaced-sm"><button id="retake" class="primary">撮り直す（同じ印で）</button></div>
   <div class="hold-view spaced"><canvas id="resCv"></canvas></div>
   <div class="row tight spaced-sm wrap-row">
     <label class="chk"><input type="checkbox" id="lySens" checked> <span class="sw" style="background:#8a3ffc"></span> センサーの加速度</label>
@@ -96,6 +101,10 @@
     <a id="arLink" class="btn primary hide" rel="ar" href="#"><img alt="" width="1" height="1">AR で見る（実物大）</a>
     <span class="sub" id="arNote"></span>
   </div>
+  <details class="sub spaced">
+    <summary>くわしい数字と説明</summary>
+    <div id="resText" class="spaced-sm"></div>
+  </details>
 </div>
 
 <div class="card">

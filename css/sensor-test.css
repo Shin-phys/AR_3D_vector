@@ -33,3 +33,11 @@ a.btn img{width:1px; height:1px; position:absolute; opacity:0;}
 .range-box{padding:8px 10px; border-radius:10px; background:#f4f6f9;}
 .range-box input[type=range]{min-width:0;}
 .r-lab{width:3.5em; flex:none;}
+
+.res-key{display:grid; gap:6px; margin-top:6px;}
+.res-key .k{display:flex; align-items:baseline; gap:8px; padding:6px 10px; border-radius:8px; background:#f4f6f9;}
+.res-key .k b{font-size:20px; font-variant-numeric:tabular-nums; min-width:4.2em; text-align:right;}
+.res-key .k span{font-size:13px;}
+.res-key .k small{color:#6b7480; font-size:12px; display:block;}
+#resWarn:empty{display:none;}
+details summary{cursor:pointer; padding:4px 0;}

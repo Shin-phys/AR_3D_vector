@@ -50,6 +50,7 @@
 
   /* ---------- カメラ ---------- */
   let stream = null, mk = null, loopOn = false;
+  let keepTarget = null;          // 撮り直しでは、同じ印（色・黒い丸）をそのまま追う
   async function open() {
     if (!await permit()) { alert('センサーが許可されませんでした。Safari を閉じて開き直すと、もう一度聞かれます。'); return; }
     try {
@@ -61,6 +62,7 @@
     await v.play().catch(() => {});
     $('#camView').classList.remove('hide');
     mk = HG.mark.create(v);
+    if (keepTarget) mk.state.target = keepTarget;
     HG.overlay.open($('#camCv'), () => ({ orient: now.orient, screen: 0, aRoom: lastA }));
     loopOn = true;
     frameLoop();
@@ -123,13 +125,17 @@
     else t = what + '：見えています（距離 約 ' + Math.round(c.f * markR() / ob.r * 100) + ' cm、半径 ' + ob.r.toFixed(0) + ' px）';
     if (!portrait) t += '\n★縦持ちにしてください';
     if (countdown) t += '\nあと ' + Math.max(0, (countdown - performance.now()) / 1000).toFixed(1) + ' 秒で記録を始めます';
-    if (rec) t += '\n記録中：あと ' + Math.max(0, (rec.until - performance.now()) / 1000).toFixed(1) + ' 秒';
+    if (rec) {
+      /* いまの加速度の大きさ（水平・鉛直をまとめて）。小さすぎると向きがぶれるので目安を出す */
+      const am = lastA ? Math.hypot(lastA.x, lastA.y, lastA.z) : 0;
+      t += '\n記録中：あと ' + Math.max(0, (rec.until - performance.now()) / 1000).toFixed(1) + ' 秒　加速度 ' + am.toFixed(1) + ' m/s²（1 以上が目安）';
+    }
     $('#camHud').textContent = t;
     $('#rec').disabled = !(ob && portrait) || !!rec || !!countdown;
-    $('#camHint').textContent = !mk.state.target ? '画面の印をタップして、色を決めてください'
-      : countdown ? '動かし始めてください（向きは変えずに）'
-      : rec ? '向きを変えずに、印のまわりで円（または往復）を描いてください'
-      : '印に輪が付いたら「記録」。2 秒後に始まるので、そのあいだに動かし始めます';
+    $('#camHint').textContent = !mk.state.target ? '画面の印をタップ'
+      : countdown ? '動かし始めて（向きは変えずに）'
+      : rec ? '向きを変えずに、印のまわりで円を'
+      : '輪が付いたら「記録」（2 秒後に始まります）';
   }
 
   /* 押してから 2 秒待って記録を始める（そのあいだに円を描き始める。始めの「位置へ動かす」動きを入れないため。
@@ -312,20 +318,33 @@
       'センサーの加速度と、印へ向かう向きのなす角：中央値 ' + mC.toFixed(1) + '°',
       'センサーの加速度と、動きの真ん中（位置の平均）へ向かう向きのなす角：中央値 ' + mM.toFixed(1) + '°'
     ].concat(result.kind === 'circle' ? ['センサーの加速度と、進行方向（速度）のなす角：中央値 ' + mV.toFixed(0) + '°（等速円運動なら 90°）'] : []);
+    /* 加速度の大きさ（面の中、センサー）の平均と、1周の時間（円のとき） */
+    const Pn = Hd.inPlane(pl.n);
+    const aMean = st.length ? st.reduce((x, q) => { const v = Pn(q.aSens); return x + Math.hypot(v.x, v.y, v.z); }, 0) / st.length : 0;
+    const period = laps > 0.5 ? (rg.b - rg.a) / laps : NaN;
+    /* 結果の要点（大きく）。くわしい数字は「くわしい数字と説明」に畳む */
+    const row = (val, label, note) => '<div class="k"><b>' + val + '</b><span>' + label + (note ? '<small>' + note + '</small>' : '') + '</span></div>';
+    $('#resKey').innerHTML =
+      (result.kind === 'circle' ? row(isNaN(mV) ? '—' : mV.toFixed(0) + '°', '加速度と進行方向のなす角', '等速円運動なら 90°') : '') +
+      row(mM.toFixed(0) + '°', '加速度と、動きの真ん中へ向かう向きのずれ', '0° なら真ん中を向いている') +
+      row(aMean.toFixed(1), '加速度の大きさ（m/s²、平均）', result.kind === 'circle' && !isNaN(period)
+        ? '半径 ' + (pl.radius * 100).toFixed(0) + ' cm、1周 ' + period.toFixed(1) + ' 秒' : '動きの幅 ' + (pl.radius * 100).toFixed(0) + ' cm') +
+      row(mPS.toFixed(0) + '°', 'センサーとカメラの加速度の差', '2つの測り方のずれ。小さいほど確か');
     /* 数字がおかしいときの手がかり */
     const warn = [];
+    if (aMean < 1) warn.push('加速度が小さく（' + aMean.toFixed(1) + ' m/s²）、向きがぶれやすいです。もう少し大きく速く（直径 30 cm、1周 1〜1.5 秒）回してください。');
     if (result.rpx < 8) warn.push('印が小さく写っています（' + result.rpx.toFixed(0) + ' px）。大きな印にするか、近づいてください。');
-    if (turn > 15) warn.push('記録のあいだにスマホの向きが ' + turn.toFixed(0) + '° 変わりました。向きが変わると、レンズとセンサーの場所の違い（数 cm）で' +
-      '2つの加速度がずれます。手首を回さず、スマホを平行に動かすようにしてください。');
+    if (turn > 15) warn.push('スマホの向きが ' + turn.toFixed(0) + '° 変わりました。手首を回さず、平行に動かしてください。');
     if (pl.dist < 0.15 || pl.dist > 2.5) warn.push('印からの距離が ' + (pl.dist * 100).toFixed(0) + ' cm と出ました。印の直径の入力（いま ' + (result.R * 200).toFixed(1) + ' cm）を確かめてください。');
-    $('#resText').innerHTML = (warn.length ? '<div class="warn">' + warn.join('<br>') + '</div>' : '') +
-      lines.map(l => '<div>' + l + '</div>').join('') +
+    $('#resWarn').innerHTML = warn.join('<br>');
+    $('#resText').innerHTML = lines.map(l => '<div>' + l + '</div>').join('') +
       '<div class="spaced-sm">角度は印の面に平行な面の中で測っています（奥行きは印の見かけの大きさから出すので、横より粗い）。' +
       '手で描いた円の中心は印から少しずれることがあるので、「動きの真ん中」へ向かう向きとも比べています' +
       '（動きの真ん中が円の中心になるのは、使う区間がちょうど1周のとき）。</div>';
     summaryText = ['持って動かす（壁の印） ' + new Date().toLocaleDateString('sv-SE'), 'UA: ' + navigator.userAgent,
       '印の直径 ' + (result.R * 200).toFixed(1) + ' cm、動き ' + (result.kind === 'circle' ? '円' : '往復') + '、符号 ' + signA + '（' + signSrc + '）',
-      '映像 ' + result.cam.W + '×' + result.cam.H, 'スタンプの間隔 ' + h + ' 秒、使う区間 ' + $('#rangeInfo').textContent].concat(lines).join('\n');
+      '映像 ' + result.cam.W + '×' + result.cam.H, 'スタンプの間隔 ' + h + ' 秒、使う区間 ' + $('#rangeInfo').textContent,
+      '加速度の大きさ 平均 ' + aMean.toFixed(2) + ' m/s²' + (isNaN(period) ? '' : '、1周 ' + period.toFixed(2) + ' 秒')].concat(lines).join('\n');
     $('#summary').textContent = summaryText;
     try { localStorage.setItem('hg3d-hold-test', summaryText); } catch (e) { /* 残せなくても動く */ }
     makeAR();
@@ -378,7 +397,9 @@
   /* ---------- 配線 ---------- */
   $('#signInfo').textContent = '加速度の符号：' + (signA < 0 ? '反転して使う' : 'そのまま使う') + '（' + signSrc + '）';
   $('#insecure').classList.toggle('hide', !!window.isSecureContext);
-  $('#open').onclick = open;
+  $('#open').onclick = () => { keepTarget = null; open(); };
+  /* 撮り直す：同じ印をそのまま追う（タップし直さなくてよい） */
+  $('#retake').onclick = () => { keepTarget = mk ? mk.state.target : null; open(); };
   $('#camOff').onclick = close;
   $('#rec').onclick = start;
   $('#camView').addEventListener('pointerdown', e => {

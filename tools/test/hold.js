@@ -151,6 +151,15 @@ async function camOnly(srv, black) {
       await pg.click('[data-view=front]'); await pg.waitForTimeout(400);
       await pg.locator('#resCard').screenshot({ path: path.join(OUT, 'phone-hold-result.png') });
     }
+    /* 要点は大きく、くわしい数字は畳む */
+    const key = await pg.evaluate(() => ({ rows: document.querySelectorAll('#resKey .k').length, open: document.querySelector('#resText').closest('details').open }));
+    check('結果：要点は4行（円）、くわしい数字は畳んである', key.rows === 4 && !key.open, key.rows + ' 行');
+    /* 撮り直す：同じ印をタップし直さずに追う */
+    await pg.click('#retake');
+    await pg.waitForSelector('#camView:not(.hide)');
+    await pg.waitForFunction(() => /見えています/.test(document.querySelector('#camHud').textContent), null, { timeout: 8000 });
+    check('撮り直す：同じ印をタップし直さずに追う', true);
+    await pg.click('#camOff');
     /* AR のファイル（USDZ）が作れるか（Chromium でも作るだけはできる） */
     const usdz = await pg.evaluate(async () => { const g = HG.holdTest.group(); let n = 0; g.traverse(o => { if (o.isMesh) n++; });
       return { size: (await HG.ar.toUSDZ(HG.ar.exportScene(g, 1))).size, meshes: n }; });
