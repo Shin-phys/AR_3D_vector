@@ -210,8 +210,10 @@
     const Rm = (o.markD || 0.05) / 2;
     /* desk：印を机に置き、上から見下ろして水平な円（スマホは画面が上、カメラが下：向き {0, 0, 0}） */
     const desk = o.plane === 'desk';
-    const pos = desk ? (t => ({ x: R * Math.cos(w * t), y: dist, z: R * Math.sin(w * t) }))
-                     : (t => ({ x: R * Math.cos(w * t), y: R * Math.sin(w * t), z: dist }));
+    /* off：円の中心が印から面の中でずれる量（m）。手で描く円はずれる */
+    const ox = o.off || 0;
+    const pos = desk ? (t => ({ x: ox + R * Math.cos(w * t), y: dist, z: R * Math.sin(w * t) }))
+                     : (t => ({ x: ox + R * Math.cos(w * t), y: R * Math.sin(w * t), z: dist }));
     const acc = desk ? (t => ({ x: -w * w * R * Math.cos(w * t), y: 0, z: -w * w * R * Math.sin(w * t) }))
                      : (t => ({ x: -w * w * R * Math.cos(w * t), y: -w * w * R * Math.sin(w * t), z: 0 }));
     const b0 = desk ? 0 : 90;

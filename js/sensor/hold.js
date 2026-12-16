@@ -163,18 +163,34 @@
       const p = interp(pos, t);
       const aPos = accFromPos(pos, t, h), aSens = triAvg(sens, t + lag, h);
       if (!p || !aPos || !aSens) continue;
-      out.push({ t: t, p: p, aPos: aPos, aSens: aSens, angPS: ang(P(aPos), P(aSens)), angC: ang(P(aSens), P({ x: -p.x, y: -p.y, z: -p.z })),
-                 angM: ang(P(aSens), P({ x: m.x - p.x, y: m.y - p.y, z: m.z - p.z })) });
+      /* 速度（進行方向）：前後のコマから。加速度と進行方向のなす角（等速円運動なら 90°） */
+      const pa = interp(pos, t - h), pb = interp(pos, t + h);
+      const vel = pa && pb ? { x: (pb.x - pa.x) / (2 * h), y: (pb.y - pa.y) / (2 * h), z: (pb.z - pa.z) / (2 * h) } : null;
+      out.push({ t: t, p: p, aPos: aPos, aSens: aSens, vel: vel, angPS: ang(P(aPos), P(aSens)), angC: ang(P(aSens), P({ x: -p.x, y: -p.y, z: -p.z })),
+                 angM: ang(P(aSens), P({ x: m.x - p.x, y: m.y - p.y, z: m.z - p.z })),
+                 angV: vel ? ang(P(aSens), P(vel)) : NaN });
     }
     return out;
   }
 
   /** 壁の法線：印からスマホへの平均の向き */
+  /**
+   * 印の面の法線。重力（本当の上下）を手がかりにする：
+     印からスマホへの平均の向きが鉛直に近ければ（30° 以内）机 → 法線は真上、
+     水平に近ければ（60° 以上）壁 → 法線はその向きの水平成分、どちらでもなければ斜め → 平均の向きそのまま。
+   ★ 平均の向きをそのまま法線にすると、動きの真ん中が必ず法線の上に乗り、「真ん中と印のずれ」がいつも 0 になる。★
+     実機（2026-12-16）で、円でも往復でも「ずれ 0.0 cm」と出て、「印へ向かう向き」と「動きの真ん中へ向かう向き」が
+     同じ数字になった。机・壁なら面の向きは分かっているので、重力で決める。
+   */
   function normal(pos) {
     let x = 0, y = 0, z = 0;
     pos.forEach(p => { x += p.x; y += p.y; z += p.z; });
     const L = Math.hypot(x, y, z) || 1;
-    return { x: x / L, y: y / L, z: z / L };
+    const m = { x: x / L, y: y / L, z: z / L };
+    const tilt = Math.acos(Math.min(1, Math.abs(m.y))) * 180 / Math.PI;
+    if (tilt < 30) return { x: 0, y: m.y >= 0 ? 1 : -1, z: 0 };
+    if (tilt > 60) { const h = Math.hypot(m.x, m.z) || 1; return { x: m.x / h, y: 0, z: m.z / h }; }
+    return m;
   }
   /** n の成分を除く（壁に平行な面へ） */
   function inPlane(n) {
@@ -227,11 +243,34 @@
    */
   function planeInfo(pos) {
     const n = normal(pos), P = inPlane(n);
-    let d = 0, r = 0;
-    pos.forEach(p => { d += (p.x * n.x + p.y * n.y + p.z * n.z) / pos.length; const q = P(p); r += Math.hypot(q.x, q.y, q.z) / pos.length; });
+    let d = 0;
+    const m = { x: 0, y: 0, z: 0 };
+    pos.forEach(p => { d += (p.x * n.x + p.y * n.y + p.z * n.z) / pos.length; m.x += p.x / pos.length; m.y += p.y / pos.length; m.z += p.z / pos.length; });
+    /* 半径は「動きの真ん中」から（印からではない。手の円の中心は印からずれる）。ずれは off */
+    let r = 0;
+    pos.forEach(p => { const q = P({ x: p.x - m.x, y: p.y - m.y, z: p.z - m.z }); r += Math.hypot(q.x, q.y, q.z) / pos.length; });
+    const o = P(m);
     const tilt = Math.acos(Math.min(1, Math.abs(n.y))) * 180 / Math.PI;      // 法線と鉛直のなす角
-    return { n: n, dist: d, radius: r, tilt: tilt, kind: tilt < 30 ? 'desk' : tilt > 60 ? 'wall' : 'slant' };
+    return { n: n, dist: d, radius: r, off: Math.hypot(o.x, o.y, o.z), tilt: tilt, kind: tilt < 30 ? 'desk' : tilt > 60 ? 'wall' : 'slant' };
   }
 
-  HG.hold = { deviceFromEarth, phonePos, observe, interp, triAvg, accFromPos, estimateLag, stamps, median, facing, planeInfo, sweep, ang, normal, inPlane };
+  /**
+   * 記録のあいだにスマホの向きがどれだけ変わったか（度、最初の向きからの最大）。
+   * ★ 向きが変わると、カメラ（レンズ）とセンサーの場所の違い（数 cm）が効く。★
+   * 1 秒に 1 回転の速さで回ると、5 cm 離れた2点の加速度は ω²r ≈ 2 m/s² も違う。
+   * 実機で、円（手首が回りやすい）は2つの加速度が 12° ずれ、往復は 3.8° だった（2026-12-16）。
+   */
+  function turn(os) {
+    if (!os.length) return 0;
+    const axes = o => [M.earthFromDevice({ x: 1, y: 0, z: 0 }, o.alpha, o.beta, o.gamma), M.earthFromDevice({ x: 0, y: 1, z: 0 }, o.alpha, o.beta, o.gamma)];
+    const a0 = axes(os[0]);
+    let worst = 0;
+    os.forEach(o => {
+      const a = axes(o);
+      a.forEach((v, i) => { worst = Math.max(worst, ang(v, a0[i])); });
+    });
+    return worst;
+  }
+
+  HG.hold = { deviceFromEarth, phonePos, observe, interp, triAvg, accFromPos, estimateLag, stamps, median, facing, planeInfo, sweep, turn, ang, normal, inPlane };
 })(typeof window !== 'undefined' ? (window.HG = window.HG || {}) : (globalThis.HG = globalThis.HG || {}));

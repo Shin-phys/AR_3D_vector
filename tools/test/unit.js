@@ -413,6 +413,19 @@ console.log('\n[合成データ] 持って動かす：壁の印で位置、セ�
     check('持って動かす：回った角度（1 秒に 1 周なら 1 秒で 360°）', Math.abs(Math.abs(sw[i1] - sw[0]) - 360) < 15,
           Math.abs(sw[i1] - sw[0]).toFixed(1) + '°（6 秒で ' + Math.abs(sw[sw.length - 1]).toFixed(0) + '°）');
   }
+  /* 円の中心が印から 5 cm ずれた（手で描く円はずれる）。机・壁なら面の向きは重力で決まるので、ずれが測れる */
+  {
+    const ro = run({ plane: 'desk', dist: 0.45, off: 0.05 });
+    const d = ro.d, pos = d.frames.map(f => Object.assign({ t: f.t }, Hd.phonePos(f, d.cam, d.Rm, f.o)));
+    const st = Hd.stamps(pos, d.sens, 0.1, ro.lag.lag);
+    const mM = Hd.median(st.map(s => s.angM)), mC = Hd.median(st.map(s => s.angC)), mV = Hd.median(st.map(s => s.angV));
+    check('持って動かす：円の中心が印から 5 cm ずれても、ずれと「動きの真ん中へ向かう向き」が出る',
+          Math.abs(ro.pl.off - 0.05) < 0.005 && Math.abs(ro.rErr) < 3 && mM < 5 && mC > 10,
+          'ずれ ' + (ro.pl.off * 100).toFixed(1) + ' cm、半径 ' + ro.rErr.toFixed(2) + ' %、真ん中へ ' + mM.toFixed(1) + '°（印へ ' + mC.toFixed(1) + '°）');
+    check('持って動かす：等速円運動なら加速度と進行方向は 90°', Math.abs(mV - 90) < 5, mV.toFixed(1) + '°');
+    check('持って動かす：向きの変化（±8° 揺らしたとき）', Math.abs(Hd.turn(HG.testdata.holdCircle({ wobble: 8 }).frames.map(f => f.o)) - 14) < 8,
+          Hd.turn(HG.testdata.holdCircle({ wobble: 8 }).frames.map(f => f.o)).toFixed(1) + '°');
+  }
   /* 時刻のずれを直さないと（参考） */
   {
     const d = r.d, pos = d.frames.map(f => Object.assign({ t: f.t }, Hd.phonePos(f, d.cam, d.Rm, f.o)));

@@ -164,7 +164,7 @@
     const lag = Hd.estimateLag(pos, r.sens, 0.1, 0.3);
     /* 見やすい向きへ回す（鉛直軸のまわりだけ。位置もセンサーの加速度も同じだけ） */
     const F = Hd.facing(pos);
-    const P = pos.map(p => Object.assign({ t: p.t }, F(p)));
+    const P = pos.map((p, i) => Object.assign({ t: p.t, o: r.frames[i].o }, F(p)));
     const S = r.sens.map(s => Object.assign({ t: s.t }, F(s)));
     const rs = r.frames.map(f => f.r).sort((a, b) => a - b);
     result = { pos: P, sens: S, lag: lag, found: r.frames.length / Math.max(1, r.tries), cam: c, R: R,
@@ -296,23 +296,27 @@
     /* 数字 */
     const pl = result.plSub || result.plane, face = { wall: '壁（鉛直な面）', desk: '机（水平な面）', slant: '斜めの面' }[pl.kind];
     const mPS = Hd.median(st.map(s => s.angPS)), mC = Hd.median(st.map(s => s.angC)), mM = Hd.median(st.map(s => s.angM));
-    /* 動きの真ん中（位置の平均）が印からどれだけずれているか（面の中で） */
+    const mV = Hd.median(st.map(s => s.angV));
+    /* 動きの真ん中（位置の平均）が印からどれだけずれているか（面の中で。面の向きは重力で決める：hold.js normal） */
+    const offCm = pl.off * 100;
+    /* 区間のあいだのスマホの向きの変化 */
     const sp = result.sub || result.pos;
-    const mean = sp.reduce((a, p) => ({ x: a.x + p.x / sp.length, y: a.y + p.y / sp.length, z: a.z + p.z / sp.length }), { x: 0, y: 0, z: 0 });
-    const off = Hd.inPlane(pl.n)(mean), offCm = Math.hypot(off.x, off.y, off.z) * 100;
+    const turn = Hd.turn(sp.map(p => p.o).filter(Boolean));
     const lines = [
       '印の見えたコマ ' + Math.round(result.found * 100) + ' %（' + result.pos.length + ' コマ）、印の見かけの半径 ' + result.rpx.toFixed(0) + ' px',
-      '印の面 ' + face + '、印からの距離 平均 ' + (pl.dist * 100).toFixed(0) + ' cm',
+      '印の面 ' + face + '、印からの距離 平均 ' + (pl.dist * 100).toFixed(0) + ' cm、スマホの向きの変化 最大 ' + turn.toFixed(0) + '°',
       'カメラとセンサーの時刻のずれ ' + (result.lag.lag * 1000).toFixed(0) + ' ms（直してから比べています）',
-      (result.kind === 'circle' ? '円の半径（印から、面に平行に） 平均 ' : '印からの離れ（面に平行に） 平均 ') + (pl.radius * 100).toFixed(1) + ' cm、' +
+      (result.kind === 'circle' ? '円の半径（動きの真ん中から、面に平行に） 平均 ' : '動きの真ん中からの離れ（面に平行に） 平均 ') + (pl.radius * 100).toFixed(1) + ' cm、' +
         '動きの真ん中と印のずれ ' + offCm.toFixed(1) + ' cm',
       'センサーの加速度と、位置から出した加速度のなす角：中央値 ' + mPS.toFixed(1) + '°（' + st.length + ' 個）',
       'センサーの加速度と、印へ向かう向きのなす角：中央値 ' + mC.toFixed(1) + '°',
       'センサーの加速度と、動きの真ん中（位置の平均）へ向かう向きのなす角：中央値 ' + mM.toFixed(1) + '°'
-    ];
+    ].concat(result.kind === 'circle' ? ['センサーの加速度と、進行方向（速度）のなす角：中央値 ' + mV.toFixed(0) + '°（等速円運動なら 90°）'] : []);
     /* 数字がおかしいときの手がかり */
     const warn = [];
     if (result.rpx < 8) warn.push('印が小さく写っています（' + result.rpx.toFixed(0) + ' px）。大きな印にするか、近づいてください。');
+    if (turn > 15) warn.push('記録のあいだにスマホの向きが ' + turn.toFixed(0) + '° 変わりました。向きが変わると、レンズとセンサーの場所の違い（数 cm）で' +
+      '2つの加速度がずれます。手首を回さず、スマホを平行に動かすようにしてください。');
     if (pl.dist < 0.15 || pl.dist > 2.5) warn.push('印からの距離が ' + (pl.dist * 100).toFixed(0) + ' cm と出ました。印の直径の入力（いま ' + (result.R * 200).toFixed(1) + ' cm）を確かめてください。');
     $('#resText').innerHTML = (warn.length ? '<div class="warn">' + warn.join('<br>') + '</div>' : '') +
       lines.map(l => '<div>' + l + '</div>').join('') +
