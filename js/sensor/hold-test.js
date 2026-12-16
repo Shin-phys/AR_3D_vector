@@ -328,7 +328,7 @@
     const pl = result.plSub || result.plane, face = { wall: '壁（鉛直な面）', desk: '机（水平な面）', slant: '斜めの面' }[pl.kind];
     const mPS = Hd.median(st.map(s => s.angPS)), mC = Hd.median(st.map(s => s.angC)), mM = Hd.median(st.map(s => s.angM));
     const mV = Hd.median(st.map(s => s.angV));
-    /* 動きの真ん中（位置の平均）が印からどれだけずれているか（面の中で。面の向きは重力で決める：hold.js normal） */
+    /* 動きの真ん中（たどった道の重心）が印からどれだけずれているか（面の中で。面の向きは重力で決める：hold.js normal） */
     const offCm = pl.off * 100;
     /* 区間のあいだのスマホの向きの変化 */
     const sp = result.sub || result.pos;
@@ -341,7 +341,7 @@
         '動きの真ん中と印のずれ ' + offCm.toFixed(1) + ' cm',
       'センサーの加速度と、位置から出した加速度のなす角：中央値 ' + mPS.toFixed(1) + '°（' + st.length + ' 個）',
       'センサーの加速度と、印へ向かう向きのなす角：中央値 ' + mC.toFixed(1) + '°',
-      'センサーの加速度と、動きの真ん中（位置の平均）へ向かう向きのなす角：中央値 ' + mM.toFixed(1) + '°'
+      'センサーの加速度と、動きの真ん中（たどった道の重心）へ向かう向きのなす角：中央値 ' + mM.toFixed(1) + '°'
     ].concat(result.kind === 'circle' ? ['センサーの加速度と、進行方向（速度）のなす角：中央値 ' + mV.toFixed(0) + '°（等速円運動なら 90°）'] : []);
     /* 加速度の大きさ（面の中、センサー）の平均と、1周の時間（円のとき） */
     const Pn = Hd.inPlane(pl.n);
@@ -367,7 +367,7 @@
     $('#resText').innerHTML = lines.map(l => '<div>' + l + '</div>').join('') +
       '<div class="spaced-sm">角度は印の面に平行な面の中で測っています（奥行きは印の見かけの大きさから出すので、横より粗い）。' +
       '手で描いた円の中心は印から少しずれることがあるので、「動きの真ん中」へ向かう向きとも比べています' +
-      '（動きの真ん中が円の中心になるのは、使う区間がちょうど1周のとき）。</div>';
+      '（動きの真ん中は、たどった道で囲まれた形の重心。使う区間がちょうど1周のときに円の中心になる）。</div>';
     summaryText = ['持って動かす（壁の印） ' + new Date().toLocaleDateString('sv-SE'), 'UA: ' + navigator.userAgent,
       '印の直径 ' + (result.R * 200).toFixed(1) + ' cm、動き ' + (result.kind === 'circle' ? '円' : '往復') + '、符号 ' + signA + '（' + signSrc + '）',
       '映像 ' + result.cam.W + '×' + result.cam.H, 'スタンプの間隔 ' + h + ' 秒、使う区間 ' + $('#rangeInfo').textContent,

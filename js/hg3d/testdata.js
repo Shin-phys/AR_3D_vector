@@ -212,10 +212,14 @@
     const desk = o.plane === 'desk';
     /* off：円の中心が印から面の中でずれる量（m）。手で描く円はずれる */
     const ox = o.off || 0;
-    const pos = desk ? (t => ({ x: ox + R * Math.cos(w * t), y: dist, z: R * Math.sin(w * t) }))
-                     : (t => ({ x: ox + R * Math.cos(w * t), y: R * Math.sin(w * t), z: dist }));
-    const acc = desk ? (t => ({ x: -w * w * R * Math.cos(w * t), y: 0, z: -w * w * R * Math.sin(w * t) }))
-                     : (t => ({ x: -w * w * R * Math.cos(w * t), y: -w * w * R * Math.sin(w * t), z: 0 }));
+    /* nonuni：速さが一定でない円（角度 θ = ωt + nonuni·sin ωt）。手で回す円はこうなる */
+    const nu = o.nonuni || 0;
+    const th = t => w * t + nu * Math.sin(w * t);
+    const pos = desk ? (t => ({ x: ox + R * Math.cos(th(t)), y: dist, z: R * Math.sin(th(t)) }))
+                     : (t => ({ x: ox + R * Math.cos(th(t)), y: R * Math.sin(th(t)), z: dist }));
+    /* 加速度は位置の2階微分（数値で。nonuni のときも正しい） */
+    const acc = t => { const e = 1e-4, a = pos(t - e), b = pos(t), c = pos(t + e);
+      return { x: (a.x - 2 * b.x + c.x) / (e * e), y: (a.y - 2 * b.y + c.y) / (e * e), z: (a.z - 2 * b.z + c.z) / (e * e) }; };
     const b0 = desk ? 0 : 90;
     /* wobSync：手首が円と同じ周期で傾く（実際の手の動き）。そうでなければゆっくり揺れる */
     const f1 = o.wobSync ? w : 1.3, f2 = o.wobSync ? w : 0.9, f3 = o.wobSync ? w : 1.7;

@@ -450,6 +450,16 @@ console.log('\n[合成データ] 持って動かす：壁の印で位置、セ�
     check('持って動かす：コマの向きが古くても、撮られた時刻の向きで直す（75 cm・手首が円と同じ周期で ±7° 傾く）', a2 < 5 && a2 < a1 && Math.abs(sv.lag.lag - d.lag) < 0.01,
           '2つの加速度の差 ' + a1.toFixed(1) + '° → ' + a2.toFixed(1) + '°、時刻のずれ ' + (sv.lag.lag * 1000).toFixed(0) + ' ms');
   }
+  /* 速さが一定でない円（手で回す円）：時間の平均は遅い側へずれるが、道の重心はずれない */
+  {
+    const d = HG.testdata.holdCircle({ plane: 'desk', dist: 0.3, R: 0.06, off: 0.03, nonuni: 0.5 });
+    const pos = d.frames.map(f => Object.assign({ t: f.t }, Hd.phonePos(f, d.cam, d.Rm, f.o))).filter(p => p.t <= 1.0);
+    const mean = pos.reduce((a, p) => ({ x: a.x + p.x / pos.length, z: a.z + p.z / pos.length }), { x: 0, z: 0 });
+    const c = Hd.center(pos);
+    const eMean = Math.hypot(mean.x - 0.03, mean.z) * 100, eC = Math.hypot(c.x - 0.03, c.z) * 100;
+    check('持って動かす：速さが一定でない円でも、動きの真ん中（道の重心）は円の中心', eC < 0.3 && eMean > 1,
+          '道の重心のずれ ' + eC.toFixed(2) + ' cm（時間の平均だと ' + eMean.toFixed(1) + ' cm）');
+  }
   /* 時刻のずれを直さないと（参考） */
   {
     const d = r.d, pos = d.frames.map(f => Object.assign({ t: f.t }, Hd.phonePos(f, d.cam, d.Rm, f.o)));

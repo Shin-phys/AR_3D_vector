@@ -162,9 +162,8 @@
     const ref = pos.filter(p => p.t >= ra - 1e-9 && p.t <= rb + 1e-9);
     const use = ref.length >= 3 ? ref : pos;
     const P = inPlane(normal(use));
-    /* 動きの真ん中（位置の平均）。手で描く円の中心は、印からずれることがある */
-    const m = { x: 0, y: 0, z: 0 };
-    use.forEach(p => { m.x += p.x / use.length; m.y += p.y / use.length; m.z += p.z / use.length; });
+    /* 動きの真ん中（たどった道の重心。center）。手で描く円の中心は、印からずれることがある */
+    const m = center(use);
     for (let t = from; t <= to + 1e-9; t += h) {
       const p = interp(pos, t);
       const aPos = accFromPos(pos, t, h), aSens = triAvg(sens, t + lag, h);
@@ -201,6 +200,38 @@
   /** n の成分を除く（壁に平行な面へ） */
   function inPlane(n) {
     return v => { const k = v.x * n.x + v.y * n.y + v.z * n.z; return { x: v.x - k * n.x, y: v.y - k * n.y, z: v.z - k * n.z }; };
+  }
+
+  /**
+   * 動きの真ん中：たどった道（面に投影した閉じた形）の重心（面積の重心）。
+   * ★ 位置の平均（時間の平均）ではない。★ 手で回す円は速さが一定でなく、ゆっくりのところにコマが多く集まるので、
+   * 時間の平均は遅い側へずれる。実機（2026-12-16、半径 5.6 cm）で、真ん中へ向かう向きが 21.6°、印へ 9.8° と逆転した。
+   * 面積の重心は速さによらない。往復（面積がほとんど無い）では、時間の平均に戻す。
+   */
+  function center(pos) {
+    const n = normal(pos), P = inPlane(n);
+    const N = pos.length;
+    const mean = { x: 0, y: 0, z: 0 };
+    pos.forEach(p => { mean.x += p.x / N; mean.y += p.y / N; mean.z += p.z / N; });
+    if (N < 6) return mean;
+    const ref = Math.abs(n.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+    let e1 = P(ref); const l1 = Math.hypot(e1.x, e1.y, e1.z); e1 = { x: e1.x / l1, y: e1.y / l1, z: e1.z / l1 };
+    const e2 = { x: n.y * e1.z - n.z * e1.y, y: n.z * e1.x - n.x * e1.z, z: n.x * e1.y - n.y * e1.x };
+    const d = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+    const q = pos.map(p => [d(p, e1), d(p, e2)]);
+    let A = 0, cx = 0, cy = 0, per = 0;
+    for (let i = 0; i < N; i++) {
+      const [x0, y0] = q[i], [x1, y1] = q[(i + 1) % N];
+      const c = x0 * y1 - x1 * y0;
+      A += c; cx += (x0 + x1) * c; cy += (y0 + y1) * c;
+      per += Math.hypot(x1 - x0, y1 - y0);
+    }
+    A /= 2;
+    /* 面積が道の長さに比べて小さい（往復・閉じていない）なら、時間の平均 */
+    if (Math.abs(A) < 0.02 * per * per) return mean;
+    cx /= 6 * A; cy /= 6 * A;
+    const dn = d(mean, n);
+    return { x: cx * e1.x + cy * e2.x + dn * n.x, y: cx * e1.y + cy * e2.y + dn * n.y, z: cx * e1.z + cy * e2.z + dn * n.z };
   }
 
   /**
@@ -280,8 +311,8 @@
   function planeInfo(pos) {
     const n = normal(pos), P = inPlane(n);
     let d = 0;
-    const m = { x: 0, y: 0, z: 0 };
-    pos.forEach(p => { d += (p.x * n.x + p.y * n.y + p.z * n.z) / pos.length; m.x += p.x / pos.length; m.y += p.y / pos.length; m.z += p.z / pos.length; });
+    pos.forEach(p => { d += (p.x * n.x + p.y * n.y + p.z * n.z) / pos.length; });
+    const m = center(pos);
     /* 半径は「動きの真ん中」から（印からではない。手の円の中心は印からずれる）。ずれは off */
     let r = 0;
     pos.forEach(p => { const q = P({ x: p.x - m.x, y: p.y - m.y, z: p.z - m.z }); r += Math.hypot(q.x, q.y, q.z) / pos.length; });
@@ -308,5 +339,5 @@
     return worst;
   }
 
-  HG.hold = { deviceFromEarth, phonePos, observe, interp, triAvg, accFromPos, estimateLag, stamps, median, facing, planeInfo, sweep, turn, orientAt, solve, ang, normal, inPlane };
+  HG.hold = { deviceFromEarth, phonePos, observe, interp, triAvg, accFromPos, estimateLag, stamps, median, facing, planeInfo, sweep, center, turn, orientAt, solve, ang, normal, inPlane };
 })(typeof window !== 'undefined' ? (window.HG = window.HG || {}) : (globalThis.HG = globalThis.HG || {}));
