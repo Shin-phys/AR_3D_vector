@@ -74,12 +74,16 @@
   }
 
   /** 時刻順の列を t で直線補間（{t, x, y, z}）。外なら null */
+  /* ★ 印が画面から外れたコマは位置が無い。★ 両側のコマが 0.1 秒より離れていたら（3 コマ以上抜けていたら）
+     補間しない（null）。抜けたところを直線でつなぐと、円の一部が弦になり、Δv がでたらめになる */
+  const MAX_GAP = 0.1;
   function interp(list, t) {
     const n = list.length;
     if (n < 2 || t < list[0].t || t > list[n - 1].t) return null;
     let lo = 0, hi = n - 1;
     while (hi - lo > 1) { const m = (lo + hi) >> 1; if (list[m].t <= t) lo = m; else hi = m; }
     const a = list[lo], b = list[hi], u = b.t > a.t ? (t - a.t) / (b.t - a.t) : 0;
+    if (b.t - a.t > MAX_GAP) return null;
     return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, z: a.z + (b.z - a.z) * u };
   }
 

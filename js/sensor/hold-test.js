@@ -122,7 +122,12 @@
     const what = mk.state.target && mk.state.target.dark ? '黒い丸' : '色の印';
     if (!mk.state.target) t = '印をタップして色を決めてください';
     else if (!ob) t = what + '：探しています…';
-    else t = what + '：見えています（距離 約 ' + Math.round(c.f * markR() / ob.r * 100) + ' cm、半径 ' + ob.r.toFixed(0) + ' px）';
+    else {
+      t = what + '：見えています（距離 約 ' + Math.round(c.f * markR() / ob.r * 100) + ' cm、半径 ' + ob.r.toFixed(0) + ' px）';
+      /* 画面の端に近い（はみ出しそう）なら知らせる */
+      const mx = Math.min(ob.u, c.W - ob.u) / c.W, my = Math.min(ob.v, c.H - ob.v) / c.H;
+      if (mx < 0.12 || my < 0.08) t += '\n★印が画面の端に近い（少し離れるか、円を小さく）';
+    }
     if (!portrait) t += '\n★縦持ちにしてください';
     if (countdown) t += '\nあと ' + Math.max(0, (countdown - performance.now()) / 1000).toFixed(1) + ' 秒で記録を始めます';
     if (rec) {
@@ -332,6 +337,7 @@
       row(mPS.toFixed(0) + '°', 'センサーとカメラの加速度の差', '2つの測り方のずれ。小さいほど確か');
     /* 数字がおかしいときの手がかり */
     const warn = [];
+    if (result.found < 0.9) warn.push('印が画面から外れたコマが ' + Math.round((1 - result.found) * 100) + ' % ありました（そこは飛ばして計算。動きの真ん中は、見えていた側へ少しずれます）。少し離れて持つと外れにくくなります。');
     if (aMean < 1) warn.push('加速度が小さく（' + aMean.toFixed(1) + ' m/s²）、向きがぶれやすいです。もう少し大きく速く（直径 30 cm、1周 1〜1.5 秒）回してください。');
     if (result.rpx < 8) warn.push('印が小さく写っています（' + result.rpx.toFixed(0) + ' px）。大きな印にするか、近づいてください。');
     if (turn > 15) warn.push('スマホの向きが ' + turn.toFixed(0) + '° 変わりました。手首を回さず、平行に動かしてください。');

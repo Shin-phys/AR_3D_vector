@@ -426,6 +426,20 @@ console.log('\n[合成データ] 持って動かす：壁の印で位置、セ�
     check('持って動かす：向きの変化（±8° 揺らしたとき）', Math.abs(Hd.turn(HG.testdata.holdCircle({ wobble: 8 }).frames.map(f => f.o)) - 14) < 8,
           Hd.turn(HG.testdata.holdCircle({ wobble: 8 }).frames.map(f => f.o)).toFixed(1) + '°');
   }
+  /* 印が画面から外れたコマ（1周のうち 0.25 秒ぶん × 毎周）が抜けても、抜けたところは飛ばして計算する */
+  {
+    const d = HG.testdata.holdCircle({});
+    const keep = d.frames.filter(f => (f.t % 1) < 0.6 || (f.t % 1) > 0.85);
+    const pos = keep.map(f => Object.assign({ t: f.t }, Hd.phonePos(f, d.cam, d.Rm, f.o)));
+    const lag = Hd.estimateLag(pos, d.sens, 0.1, 0.3);
+    const st = Hd.stamps(pos, d.sens, 0.1, lag.lag);
+    const inGap = st.filter(q => (q.t % 1) > 0.6 && (q.t % 1) < 0.85).length;
+    check('持って動かす：印が外れたコマは飛ばす（抜けたところにスタンプを置かない）',
+          inGap === 0 && Hd.median(st.map(q => q.angC)) < 5 && Math.abs(lag.lag - d.lag) < 0.01,
+          'スタンプ ' + st.length + ' 個、抜けの中 ' + inGap + ' 個、印（＝円の中心）へ ' + Hd.median(st.map(q => q.angC)).toFixed(1) + '°');
+    /* ただし「動きの真ん中」（位置の平均）は、毎周同じ側が抜けると、抜けていない側へずれる（参考） */
+    console.log('    参考 毎周 90° ぶん抜けると、動きの真ん中へ向かう向き ' + Hd.median(st.map(q => q.angM)).toFixed(1) + '°（位置の平均がずれる）');
+  }
   /* 時刻のずれを直さないと（参考） */
   {
     const d = r.d, pos = d.frames.map(f => Object.assign({ t: f.t }, Hd.phonePos(f, d.cam, d.Rm, f.o)));
