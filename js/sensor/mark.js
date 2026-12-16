@@ -18,9 +18,16 @@
 (function (HG) {
   'use strict';
 
+  /* ★ 映像は <video> のまま見せず、自分のキャンバス（view）に描いて見せる。★
+     iPhone の Safari で「撮り直す」（同じ <video> に新しいカメラをつなぐ）と、<video> が画面いっぱいにならず
+     小さく表示され、印の輪が印からずれた（2026-12-16、実機）。自分で描けば、表示と座標の変換が必ず一致する。 */
+  let view = null;
+  function setView(el) { view = el; }
+
   /** 画面に cover で表示した映像の、倍率とずれ */
   function coverMap(video) {
-    const vw = video.videoWidth, vh = video.videoHeight, sw = video.clientWidth, sh = video.clientHeight;
+    const el = view || video;
+    const vw = video.videoWidth, vh = video.videoHeight, sw = el.clientWidth, sh = el.clientHeight;
     const k = Math.max(sw / vw, sh / vh);
     return { k: k, ox: (sw - vw * k) / 2, oy: (sh - vh * k) / 2 };
   }
@@ -131,8 +138,8 @@
       return touches ? null : ob;
     }
 
-    return { pick: pick, find: find, state: tr, size: () => ({ W: video.videoWidth, H: video.videoHeight }) };
+    return { pick: pick, find: find, grab: grab, canvas: full, state: tr, size: () => ({ W: video.videoWidth, H: video.videoHeight }) };
   }
 
-  HG.mark = { create, screenToVideo, videoToScreen };
+  HG.mark = { create, screenToVideo, videoToScreen, setView, coverMap };
 })(window.HG = window.HG || {});

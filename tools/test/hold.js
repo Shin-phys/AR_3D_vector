@@ -54,7 +54,7 @@ async function camOnly(srv, black) {
     await pg.click('#open');
     await pg.waitForFunction(() => document.querySelector('#camVid').videoWidth > 0, null, { timeout: 10000 });
     const vs = await pg.evaluate(() => { const v = document.querySelector('#camVid'); return { W: v.videoWidth, H: v.videoHeight }; });
-    const s = await pg.evaluate(([W, H]) => { const v = document.querySelector('#camVid'), r = v.getBoundingClientRect();
+    const s = await pg.evaluate(([W, H]) => { const v = document.querySelector('#camVid'), r = document.querySelector('#camDisp').getBoundingClientRect();
       const p = HG.mark.videoToScreen(v, 180 * W / 360, 300 * H / 640); return { x: r.left + p.x, y: r.top + p.y }; }, [vs.W, vs.H]);
     await pg.mouse.click(s.x, s.y);
     await pg.waitForFunction(() => /見えています/.test(document.querySelector('#camHud').textContent), null, { timeout: 8000 });
@@ -89,7 +89,7 @@ async function camOnly(srv, black) {
     await pg.waitForFunction(() => document.querySelector('#camVid').videoWidth > 0, null, { timeout: 10000 });
     const vs = await pg.evaluate(() => { const v = document.querySelector('#camVid'); return { W: v.videoWidth, H: v.videoHeight }; });
     /* 映像の (180, 300) → 画面の位置をタップ */
-    const s = await pg.evaluate(([W, H]) => { const v = document.querySelector('#camVid'), r = v.getBoundingClientRect();
+    const s = await pg.evaluate(([W, H]) => { const v = document.querySelector('#camVid'), r = document.querySelector('#camDisp').getBoundingClientRect();
       const p = HG.mark.videoToScreen(v, 180 * W / 360, 300 * H / 640); return { x: r.left + p.x, y: r.top + p.y }; }, [vs.W, vs.H]);
     await pg.mouse.click(s.x, s.y);
     await pg.waitForFunction(() => /見えています/.test(document.querySelector('#camHud').textContent), null, { timeout: 8000 });

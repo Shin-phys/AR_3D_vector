@@ -61,6 +61,7 @@
     v.srcObject = stream;
     await v.play().catch(() => {});
     $('#camView').classList.remove('hide');
+    HG.mark.setView($('#camDisp'));
     mk = HG.mark.create(v);
     if (keepTarget) mk.state.target = keepTarget;
     HG.overlay.open($('#camCv'), () => ({ orient: now.orient, screen: 0, aRoom: lastA }));
@@ -81,7 +82,8 @@
     const next = cb => (v.requestVideoFrameCallback ? v.requestVideoFrameCallback(cb) : requestAnimationFrame(t => cb(t, null)));
     next(function step(nowMs, md) {
       if (!loopOn) return;
-      const ob = mk.state.target ? mk.find() : null;
+      const ob = mk.state.target ? mk.find() : (mk.grab(), null);
+      drawFrame();
       drawRing(ob);
       if (rec) {
         rec.tries++;
@@ -93,6 +95,19 @@
       hud(ob);
       next(step);
     });
+  }
+
+  /** 映像（印を探したのと同じコマ）を、表示用のキャンバスに cover で描く */
+  function drawFrame() {
+    const cv = $('#camDisp'), v = $('#camVid'), src = mk.canvas;
+    if (!src.width) return;
+    const dpr = devicePixelRatio || 1;
+    const w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    const m = HG.mark.coverMap(v);
+    const g = cv.getContext('2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+    g.drawImage(src, m.ox * dpr, m.oy * dpr, src.width * m.k * dpr, src.height * m.k * dpr);
   }
 
   function drawRing(ob) {
@@ -410,7 +425,7 @@
   $('#rec').onclick = start;
   $('#camView').addEventListener('pointerdown', e => {
     if (e.target.closest('.cam-bar') || !mk || rec) return;
-    const rect = $('#camVid').getBoundingClientRect();
+    const rect = $('#camDisp').getBoundingClientRect();
     mk.pick(e.clientX - rect.left, e.clientY - rect.top);
   });
   ['#lySens', '#lyPos', '#lyAll', '#step', '#scale'].forEach(s => { $(s).onchange = render; });
