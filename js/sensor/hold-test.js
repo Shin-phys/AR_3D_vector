@@ -35,7 +35,12 @@
     lastA = aThree() || lastA;
   }
   let lastA = null;
-  function onOrient(e) { if (e.beta !== null) now.orient = { alpha: e.alpha || 0, beta: e.beta, gamma: e.gamma }; }
+  function onOrient(e) {
+    if (e.beta === null) return;
+    now.orient = { alpha: e.alpha || 0, beta: e.beta, gamma: e.gamma };
+    /* 記録中は向きも時刻つきで控える（コマが撮られた時刻の向きを、あとで引き直すため：hold.js solve） */
+    if (rec) rec.ori.push({ t: e.timeStamp / 1000, alpha: now.orient.alpha, beta: e.beta, gamma: e.gamma });
+  }
 
   async function permit() {
     const ask = async C => (C && typeof C.requestPermission === 'function') ? C.requestPermission() : 'granted';
@@ -168,7 +173,7 @@
       if (!loopOn) { countdown = 0; return; }
       if (performance.now() < countdown) { setTimeout(tick, 100); return; }
       countdown = 0;
-      rec = { t0: performance.now(), until: performance.now() + (+$('#dur').value) * 1000, frames: [], sens: [], tries: 0 };
+      rec = { t0: performance.now(), until: performance.now() + (+$('#dur').value) * 1000, frames: [], sens: [], ori: [], tries: 0 };
     };
     tick();
   }
@@ -186,11 +191,11 @@
         '明るい場所で、印が画面から外れないように、もう一度どうぞ。';
       return;
     }
-    const pos = r.frames.map(f => Object.assign({ t: f.t }, Hd.phonePos(f, c, R, f.o)));
-    const lag = Hd.estimateLag(pos, r.sens, 0.1, 0.3);
+    const sv = Hd.solve(r.frames, r.sens, r.ori, c, R);
+    const pos = sv.pos, lag = sv.lag;
     /* 見やすい向きへ回す（鉛直軸のまわりだけ。位置もセンサーの加速度も同じだけ） */
     const F = Hd.facing(pos);
-    const P = pos.map((p, i) => Object.assign({ t: p.t, o: r.frames[i].o }, F(p)));
+    const P = pos.map((p, i) => Object.assign({ t: p.t, o: sv.frames[i].o }, F(p)));
     const S = r.sens.map(s => Object.assign({ t: s.t }, F(s)));
     const rs = r.frames.map(f => f.r).sort((a, b) => a - b);
     result = { pos: P, sens: S, lag: lag, found: r.frames.length / Math.max(1, r.tries), cam: c, R: R,
@@ -355,6 +360,7 @@
     if (result.found < 0.9) warn.push('印が画面から外れたコマが ' + Math.round((1 - result.found) * 100) + ' % ありました（そこは飛ばして計算。動きの真ん中は、見えていた側へ少しずれます）。少し離れて持つと外れにくくなります。');
     if (aMean < 1) warn.push('加速度が小さく（' + aMean.toFixed(1) + ' m/s²）、向きがぶれやすいです。もう少し大きく速く（直径 30 cm、1周 1〜1.5 秒）回してください。');
     if (result.rpx < 8) warn.push('印が小さく写っています（' + result.rpx.toFixed(0) + ' px）。大きな印にするか、近づいてください。');
+    if (pl.dist > 0.65 && pl.dist <= 2.5) warn.push('印から ' + (pl.dist * 100).toFixed(0) + ' cm と遠めです。40〜50 cm に近づくと、傾きによる位置のずれが小さくなります。');
     if (turn > 15) warn.push('スマホの向きが ' + turn.toFixed(0) + '° 変わりました。手首を回さず、平行に動かしてください。');
     if (pl.dist < 0.15 || pl.dist > 2.5) warn.push('印からの距離が ' + (pl.dist * 100).toFixed(0) + ' cm と出ました。印の直径の入力（いま ' + (result.R * 200).toFixed(1) + ' cm）を確かめてください。');
     $('#resWarn').innerHTML = warn.join('<br>');
@@ -441,8 +447,8 @@
   try { $('#summary').textContent = localStorage.getItem('hg3d-hold-test') || ''; } catch (e) { /* 無くても動く */ }
 
   /* テスト用（tools/test/hold.js） */
-  HG.holdTest = { now: now, result: () => result, signA: () => signA, group: () => (r3 ? r3.group : null), _finishWith: (frames, sens, c) => {
-    rec = { frames: frames, sens: sens, tries: frames.length, until: 0 };
+  HG.holdTest = { now: now, result: () => result, signA: () => signA, group: () => (r3 ? r3.group : null), _finishWith: (frames, sens, c, ori) => {
+    rec = { frames: frames, sens: sens, ori: ori || [], tries: frames.length, until: 0 };
     const cam0 = cam; cam = () => c; finish(); cam = cam0;
   } };
 })(window.HG = window.HG || {});

@@ -107,7 +107,7 @@ async function camOnly(srv, black) {
       const d = HG.testdata.holdCircle({});
       const frames = d.frames.map(f => ({ t: f.t, u: f.u, v: f.v, r: f.r, o: f.o }));
       document.querySelector('#markD').value = (d.Rm * 200).toFixed(1);
-      HG.holdTest._finishWith(frames, d.sens, { f: d.cam.f, cx: d.cam.cx, cy: d.cam.cy, W: d.W, H: d.H });
+      HG.holdTest._finishWith(frames, d.sens, { f: d.cam.f, cx: d.cam.cx, cy: d.cam.cy, W: d.W, H: d.H }, d.ori);
       const res = HG.holdTest.result();
       return { lag: res.lag.lag, text: document.querySelector('#resText').textContent, n: res.pos.length };
     });

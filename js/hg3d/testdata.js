@@ -217,12 +217,15 @@
     const acc = desk ? (t => ({ x: -w * w * R * Math.cos(w * t), y: 0, z: -w * w * R * Math.sin(w * t) }))
                      : (t => ({ x: -w * w * R * Math.cos(w * t), y: -w * w * R * Math.sin(w * t), z: 0 }));
     const b0 = desk ? 0 : 90;
-    const orient = t => ({ alpha: wob * Math.sin(1.3 * t), beta: b0 + wob * Math.sin(0.9 * t + 1), gamma: wob * Math.sin(1.7 * t + 2) });
+    /* wobSync：手首が円と同じ周期で傾く（実際の手の動き）。そうでなければゆっくり揺れる */
+    const f1 = o.wobSync ? w : 1.3, f2 = o.wobSync ? w : 0.9, f3 = o.wobSync ? w : 1.7;
+    const orient = t => ({ alpha: wob * Math.sin(f1 * t), beta: b0 + wob * Math.sin(f2 * t + 1), gamma: wob * Math.sin(f3 * t + 2) });
     const frames = [];
     for (let i = 0; i * (1 / 30) <= dur; i++) {
       const t = i / 30 + (g.u() - 0.5) * 0.004;
       const ob = HG.hold.observe(pos(t), cam, Rm, orient(t));
-      frames.push({ t: t, u: ob.u + 0.5 * g.gauss(), v: ob.v + 0.5 * g.gauss(), r: ob.r + 0.3 * g.gauss(), o: orient(t) });
+      /* oriLag：コマに付ける向きが古い（コマが撮られてから届くまでのあいだに向きが変わる）。実機ではこうなる */
+      frames.push({ t: t, u: ob.u + 0.5 * g.gauss(), v: ob.v + 0.5 * g.gauss(), r: ob.r + 0.3 * g.gauss(), o: orient(t + (o.oriLag || 0)) });
     }
     const sens = [];
     for (let i = 0; i * (1 / 60) <= dur; i++) {
@@ -230,7 +233,10 @@
       const a = acc(t);
       sens.push({ t: t + lag, x: a.x + 0.03 + 0.02 * g.gauss(), y: a.y - 0.04 + 0.02 * g.gauss(), z: a.z + 0.02 * g.gauss() });
     }
-    return { frames: frames, sens: sens, cam: cam, Rm: Rm, R: R, lag: lag, pos: pos, W: W, H: H };
+    /* 向きのイベント（センサーと同じ時計。60 回/秒） */
+    const ori = [];
+    for (let i = 0; i * (1 / 60) <= dur; i++) { const t = i / 60; ori.push(Object.assign({ t: t + lag }, orient(t))); }
+    return { frames: frames, sens: sens, ori: ori, cam: cam, Rm: Rm, R: R, lag: lag, pos: pos, W: W, H: H };
   }
 
   HG.testdata = { rng, camera, circle, projectile, stereoConical, holdCircle };

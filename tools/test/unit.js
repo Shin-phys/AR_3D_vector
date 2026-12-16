@@ -440,6 +440,16 @@ console.log('\n[合成データ] 持って動かす：壁の印で位置、セ�
     /* ただし「動きの真ん中」（位置の平均）は、毎周同じ側が抜けると、抜けていない側へずれる（参考） */
     console.log('    参考 毎周 90° ぶん抜けると、動きの真ん中へ向かう向き ' + Hd.median(st.map(q => q.angM)).toFixed(1) + '°（位置の平均がずれる）');
   }
+  /* コマに付いた向きが古い（50 ms 遅れ）とき：向きの列から撮られた時刻の向きを引き直す（solve） */
+  {
+    const d = HG.testdata.holdCircle({ plane: 'desk', dist: 0.75, wobble: 7, wobSync: true, oriLag: 0.05 });
+    const one = d.frames.map(f => Object.assign({ t: f.t }, Hd.phonePos(f, d.cam, d.Rm, f.o)));
+    const l1 = Hd.estimateLag(one, d.sens, 0.1, 0.3), s1 = Hd.stamps(one, d.sens, 0.1, l1.lag);
+    const sv = Hd.solve(d.frames, d.sens, d.ori, d.cam, d.Rm), s2 = Hd.stamps(sv.pos, d.sens, 0.1, sv.lag.lag);
+    const a1 = Hd.median(s1.map(q => q.angPS)), a2 = Hd.median(s2.map(q => q.angPS));
+    check('持って動かす：コマの向きが古くても、撮られた時刻の向きで直す（75 cm・手首が円と同じ周期で ±7° 傾く）', a2 < 5 && a2 < a1 && Math.abs(sv.lag.lag - d.lag) < 0.01,
+          '2つの加速度の差 ' + a1.toFixed(1) + '° → ' + a2.toFixed(1) + '°、時刻のずれ ' + (sv.lag.lag * 1000).toFixed(0) + ' ms');
+  }
   /* 時刻のずれを直さないと（参考） */
   {
     const d = r.d, pos = d.frames.map(f => Object.assign({ t: f.t }, Hd.phonePos(f, d.cam, d.Rm, f.o)));

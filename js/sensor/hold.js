@@ -225,6 +225,36 @@
     });
   }
 
+  /** 向きの列（時刻順、{t, alpha, beta, gamma}）から、t にいちばん近いもの（60 回/秒なら 8 ms 以内） */
+  function orientAt(list, t) {
+    const n = list.length;
+    if (!n) return null;
+    let lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (list[m].t <= t) lo = m; else hi = m; }
+    const k = Math.abs(list[lo].t - t) <= Math.abs(list[hi].t - t) ? lo : hi;
+    return Math.abs(list[k].t - t) < 0.05 ? list[k] : null;
+  }
+
+  /**
+   * 記録 → 位置の列と時刻のずれ（2回まわす）。
+   * ★ 位置は「コマが撮られた時刻の向き」で直す必要がある。★
+   * 印から 76 cm 離れていると、向きが 1° 違うだけで位置が 1.3 cm ずれる。コマが届いたときの向きを使うと、
+   * そのあいだ（数十 ms）に変わった向きのぶんだけ位置が揺れ、Δv が乱れた（実機：2つの加速度の差 18°）。
+   * 向きのイベントはセンサーと同じ時計なので、カメラとの時刻のずれ（lag）がわかれば「撮られた時刻の向き」が引ける。
+   *   1回目：コマに付けた向きで位置 → lag。2回目：向きの列から t + lag の向きで位置 → lag を求め直す。
+   * @param frames [{t, u, v, r, o}]  sens [{t,x,y,z}]  ori [{t, alpha, beta, gamma}]（センサーの時計）
+   */
+  function solve(frames, sens, ori, cam, R) {
+    const pos1 = frames.map(f => Object.assign({ t: f.t }, phonePos(f, cam, R, f.o)));
+    const lag1 = estimateLag(pos1, sens, 0.1, 0.3);
+    if (!ori || ori.length < 10) return { pos: pos1, lag: lag1, frames: frames };
+    const fr2 = frames.map(f => Object.assign({}, f, { o: orientAt(ori, f.t + lag1.lag) || f.o }));
+    const pos2 = fr2.map(f => Object.assign({ t: f.t }, phonePos(f, cam, R, f.o)));
+    const lag2 = estimateLag(pos2, sens, 0.1, 0.3);
+    /* 2回目のほうが2つの加速度がよく合えば、そちらを使う */
+    return lag2.rms <= lag1.rms ? { pos: pos2, lag: lag2, frames: fr2, pass: 2 } : { pos: pos1, lag: lag1, frames: frames, pass: 1 };
+  }
+
   /** 中央値 */
   function median(a) { const s = a.filter(v => !isNaN(v)).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; }
 
@@ -278,5 +308,5 @@
     return worst;
   }
 
-  HG.hold = { deviceFromEarth, phonePos, observe, interp, triAvg, accFromPos, estimateLag, stamps, median, facing, planeInfo, sweep, turn, ang, normal, inPlane };
+  HG.hold = { deviceFromEarth, phonePos, observe, interp, triAvg, accFromPos, estimateLag, stamps, median, facing, planeInfo, sweep, turn, orientAt, solve, ang, normal, inPlane };
 })(typeof window !== 'undefined' ? (window.HG = window.HG || {}) : (globalThis.HG = globalThis.HG || {}));
