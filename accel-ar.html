@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>スマホの加速度を AR で</title>
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/hg3d.css">
+<link rel="stylesheet" href="css/sensor-test.css">
+</head>
+<body>
+<!-- =====================================================================
+     accel-ar.html — スマホの加速度を、カメラ映像の上にその場で矢印で出す
+
+     スマホを手に持って動かすと、そのスマホの加速度（センサー）が橙の矢印で出る。
+     矢印の向きは部屋に対して決める（向きセンサーで回して戻す）ので、
+     スマホを傾けても「部屋のどちらへ加速しているか」が見える。
+     位置は追わない（矢印の根元はいつも画面の 50 cm 先）。位置も合わせて見るのは hold-test.html。
+
+     計算は js/sensor/live.js、矢印の絵は js/sensor/live-view.js、流れは js/sensor/accel-ar.js。
+     ★ https で開くこと（センサーとカメラ）。★
+     ===================================================================== -->
+<div class="wrap">
+<header>
+  <div class="head-row">
+    <div>
+      <h1>スマホの加速度を AR で</h1>
+      <div class="phase">手に持って動かしたスマホの加速度を、カメラの映像に矢印で重ねます</div>
+    </div>
+    <a class="ghost-link" href="hold-test.html">持って動かす（位置も）→</a>
+  </div>
+</header>
+
+<div class="card">
+  <h2>やり方</h2>
+  <ol class="steps-list">
+    <li>「カメラを開く」を押して、センサーとカメラを許可する</li>
+    <li>スマホを持って動かす。<b style="color:#e06a00">橙の矢印</b>がスマホの加速度</li>
+    <li>「止める」で、その瞬間の矢印と映像をじっくり見られる</li>
+  </ol>
+  <div class="sub warn spaced-sm hide" id="insecure">https で開いていないので、センサーとカメラが使えません。GitHub Pages の URL で開いてください。</div>
+  <button id="open" class="primary spaced">カメラを開く</button>
+  <details class="sub spaced">
+    <summary>くわしく（ボタン・ためしてみる動き）</summary>
+    <ul class="steps-list">
+      <li><b>矢印の向きは部屋に対して</b>決めています。スマホを傾けたり回したりしても、部屋のどちらへ加速しているかが出ます。</li>
+      <li>矢印の根元は「画面の 50 cm 先」に置いているだけで、スマホの位置は追っていません（位置も記録して見るのは「持って動かす」）。</li>
+      <li><b>0合わせ</b>：スマホを机に置いて押すと、止まっているのに出る小さな矢印（センサーのずれ）を消します。</li>
+      <li><b>g − a</b>：見かけの重力（青）。乗り物の中でつり下げたおもりの糸の向きです。止まっていれば真下、前へ加速すると後ろへ傾きます。</li>
+      <li><b>跡</b>：矢印の先端の通り道（黄）。手で円を描くと、矢印がくるりと回って先端も円をえがきます。</li>
+      <li><b>保存</b>：いまの映像と矢印を 1 枚の画像にします。</li>
+      <li>ためしてみる動き：円を描く（矢印は中心へ）、まっすぐ押して止める（はじめは進む向き、止めるときは逆）、ふりこのように振る、エレベーター。</li>
+      <li class="mono" id="signInfo"></li>
+    </ul>
+  </details>
+</div>
+</div>
+
+<!-- カメラ画面（全画面）：映像、矢印（three.js） -->
+<div id="camView" class="cam-view hide">
+  <video id="camVid" playsinline muted autoplay></video>
+  <canvas id="camCv"></canvas>
+  <div class="live-hud" id="liveHud">
+    <div class="big" id="hudMag">— m/s²</div>
+    <div class="small mono" id="hudSub"></div>
+    <div class="small mono" id="hudNote"></div>
+  </div>
+  <div class="cam-bar">
+    <button id="freeze" class="primary">止める</button>
+    <button id="zero">0合わせ</button>
+    <button id="scaleBtn">矢印 2 cm</button>
+    <button id="smoothBtn">なめらか 中</button>
+    <button id="gBtn">g − a</button>
+    <button id="trailBtn">跡</button>
+    <button id="save">保存</button>
+    <button id="camOff" class="ghost">閉じる</button>
+  </div>
+</div>
+
+<script src="vendor/three-bundle.js"></script>
+<script src="js/sensor/motion.js"></script>
+<script src="js/sensor/overlay.js"></script>
+<script src="js/sensor/live.js"></script>
+<script src="js/sensor/live-view.js"></script>
+<script src="js/sensor/accel-ar.js"></script>
+</body>
+</html>

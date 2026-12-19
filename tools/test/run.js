@@ -11,7 +11,7 @@ const { spawnSync } = require('child_process');
 const path = require('path');
 const args = process.argv.slice(2);
 let bad = 0;
-for (const f of ['unit.js', 'e2e.js', 'ar.js', 'sensor.js', 'hold.js']) {
+for (const f of ['unit.js', 'e2e.js', 'ar.js', 'sensor.js', 'hold.js', 'live.js']) {
   console.log('\n===== ' + f + ' =====');
   const r = spawnSync(process.execPath, [path.join(__dirname, f)].concat(args), { stdio: 'inherit' });
   if (r.status !== 0) bad++;

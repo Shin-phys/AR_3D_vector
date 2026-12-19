@@ -468,5 +468,35 @@ console.log('\n[合成データ] 持って動かす：壁の印で位置、セ�
   }
 }
 
+/* ===== スマホの加速度をその場で（live.js）===== */
+console.log('\n[計算] スマホの加速度を AR で（なめらかに・0合わせ・見かけの重力）');
+{
+  require(ROOT + '/js/sensor/live.js');
+  const L = HG.live;
+  /* なめらかに：時定数 0.1 s で 1 の段差 → 0.1 s 後に 1 − e⁻¹ ≈ 0.632（間隔 1/60 s でも 1/30 s でも同じ） */
+  const step = dt => { const s = L.smoother(0.1); s.push(0, { x: 0, y: 0, z: 0 }); let v; for (let t = dt; t <= 0.1 + 1e-9; t += dt) v = s.push(t, { x: 1, y: 0, z: 0 }); return v.x; };
+  const s60 = step(1 / 60), s30 = step(1 / 30);
+  check('なめらかに：時定数どおりに追いつく（間隔によらない）', Math.abs(s60 - 0.632) < 0.01 && Math.abs(s30 - 0.632) < 0.01, '60 回/秒 ' + s60.toFixed(3) + '、30 回/秒 ' + s30.toFixed(3));
+  const s0 = L.smoother(0); s0.push(0, { x: 0, y: 0, z: 0 });
+  check('なめらかに：「なし」なら届いた値そのまま', s0.push(0.016, { x: 2, y: 0, z: 0 }).x === 2);
+  /* 0合わせ：置いたまま（ずれ 0.05＋揺らぎ）なら使う、動かしていたら使わない */
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * 0.04;
+  const bc = L.biasCollector(1); let t = 0, done = false;
+  while (!done) { done = bc.push(t, { x: 0.05 + rnd(), y: -0.03 + rnd(), z: rnd() }); t += 1 / 60; }
+  const r = bc.done();
+  check('0合わせ：置いたままのずれを平均で拾う', !r.moved && Math.abs(r.bias.x - 0.05) < 0.005 && Math.abs(r.bias.y + 0.03) < 0.005, 'ずれ ' + r.bias.x.toFixed(3) + ', ' + r.bias.y.toFixed(3) + '（' + r.n + ' 個）');
+  const bm = L.biasCollector(1); t = 0; done = false;
+  while (!done) { done = bm.push(t, { x: 3 * Math.sin(2 * Math.PI * t), y: 0, z: 0 }); t += 1 / 60; }
+  check('0合わせ：動かしていたら使わない', bm.done().moved);
+  /* 見かけの重力：前（東）へ 2 m/s² で加速 → 後ろ（西）へ傾く。真下から atan(2/9.8) */
+  const g = L.apparentG({ x: 2, y: 0, z: 0 }), tilt = Math.atan2(-g.x, -g.y) * 180 / Math.PI;
+  check('見かけの重力 g − a：前へ加速すると後ろへ傾く', g.x < 0 && Math.abs(tilt - Math.atan(2 / 9.80665) * 180 / Math.PI) < 1e-9, '真下から ' + tilt.toFixed(1) + '°（後ろへ）');
+  const p = L.parts({ x: 3, y: 4, z: 0 });
+  check('大きさ・水平・上下', p.mag === 5 && p.horiz === 3 && p.vert === 4);
+  check('矢印の長さの上限', L.arrowLen(20, 0.02, 0.24).cut && L.arrowLen(20, 0.02, 0.24).len === 0.24 && !L.arrowLen(5, 0.02, 0.24).cut);
+  const tl = L.trail(0.8); for (let i = 0; i <= 120; i++) tl.push(i / 60, { x: i, y: 0, z: 0 });
+  check('先端の跡：直近 0.8 秒だけ残す', tl.list.length === 49 && tl.list[0].x === 72, tl.list.length + ' 個');
+}
+
 console.log(fails ? '\n' + fails + ' 件失敗' : '\nすべて通りました');
 process.exit(fails ? 1 : 0);

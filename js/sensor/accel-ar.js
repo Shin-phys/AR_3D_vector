@@ -1,0 +1,250 @@
+/* =====================================================================
+   sensor/accel-ar.js — accel-ar.html の流れ
+
+   センサーの値が届くたびに：符号を直す → 0合わせのずれを引く → 部屋の座標へ → なめらかに
+   （計算は live.js / motion.js）。矢印の絵は live-view.js が毎フレーム描く。
+   数字の表示は 0.1 秒ごと（毎フレームだと読めない）。
+   ===================================================================== */
+(function (HG) {
+  'use strict';
+
+  const $ = s => document.querySelector(s);
+  const M = HG.motion, L = HG.live;
+
+  /* ---------- 符号（sensor-test.html の結果。無ければ端末で決める） ----------
+     iPhone の Safari（iOS 18.7）は、重力こみ・重力を引いた値の両方が仕様と上下逆（2026-12-15、実機）。 */
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let signA = ios ? -1 : 1, signG = ios ? -1 : 1, signSrc = ios ? 'iPhone の Safari で確かめた値（逆）' : '仕様どおりとみなす';
+  try {
+    const v = localStorage.getItem('hg3d-sensor-test-signA');
+    if (v === '1' || v === '-1') { signA = +v; signSrc = 'センサーの確認（3b）の結果'; }
+    const r = JSON.parse(localStorage.getItem('hg3d-sensor-test') || '{}');
+    if (r['3']) signG = /上下が逆/.test(r['3']) ? -1 : 1;
+  } catch (e) { /* 無くても動く */ }
+
+  /* ---------- 設定（この端末に残す） ---------- */
+  const SCALES = [0.005, 0.01, 0.02, 0.04];                 // 1 m/s² あたりの矢印の長さ（m）
+  const SMOOTH = [{ t: 0, n: 'なし' }, { t: 0.05, n: '弱' }, { t: 0.1, n: '中' }, { t: 0.25, n: '強' }];
+  const TRAIL_SPAN = 0.8;                                   // 跡の長さ（秒）
+  const KEY = 'hg3d-accel-ar';
+  const set = { scale: 2, smooth: 2, showG: false, showTrail: false };
+  try { Object.assign(set, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { /* 無くても動く */ }
+  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(set)); } catch (e) { /* 残せなくても動く */ } };
+
+  /* ---------- センサー ---------- */
+  const sm = L.smoother(SMOOTH[set.smooth].t);
+  const tr = L.trail(TRAIL_SPAN);
+  let orient = null, cur = null, bias = { x: 0, y: 0, z: 0 }, zeroing = null, source = null, count = 0;
+  let frozen = null;            // 止めているときの、その瞬間のもの
+
+  const vec = o => (o && o.x !== null && o.x !== undefined) ? { x: o.x, y: o.y, z: o.z } : null;
+
+  /** 端末の座標の「重力を引いた加速度」（符号を直したもの）。acceleration が無い端末では重力こみから重力を引く */
+  function deviceLinear(e) {
+    const a = vec(e.acceleration);
+    if (a) { source = 'acceleration'; return { x: signA * a.x, y: signA * a.y, z: signA * a.z }; }
+    const g = vec(e.accelerationIncludingGravity);
+    if (!g || !orient) return null;
+    source = 'includingGravity';
+    /* 重力（地面の上向き 9.8）を端末の座標へ：earthFromDevice の逆＝転置。z 成分の行だけ要る */
+    const o = orient, zr = k => M.earthFromDevice(k, o.alpha, o.beta, o.gamma).z * L.G;
+    const gd = { x: zr({ x: 1, y: 0, z: 0 }), y: zr({ x: 0, y: 1, z: 0 }), z: zr({ x: 0, y: 0, z: 1 }) };
+    return { x: signG * g.x - gd.x, y: signG * g.y - gd.y, z: signG * g.z - gd.z };
+  }
+
+  function onMotion(e) {
+    const d = deviceLinear(e);
+    if (!d || !orient) return;
+    const t = e.timeStamp / 1000;
+    count++;
+    if (zeroing) {
+      if (zeroing.c.push(t, d)) finishZero();
+    }
+    const dv = { x: d.x - bias.x, y: d.y - bias.y, z: d.z - bias.z };
+    const w = M.threeFromEarth(M.earthFromDevice(dv, orient.alpha, orient.beta, orient.gamma));
+    cur = sm.push(t, w);
+    tr.push(t, cur);
+  }
+  function onOrient(e) {
+    if (e.beta === null) return;
+    orient = { alpha: e.alpha || 0, beta: e.beta, gamma: e.gamma };
+  }
+
+  async function permit() {
+    const ask = async C => (C && typeof C.requestPermission === 'function') ? C.requestPermission() : 'granted';
+    try {
+      const m = await ask(window.DeviceMotionEvent), o = await ask(window.DeviceOrientationEvent);
+      if (m !== 'granted' || o !== 'granted') return false;
+    } catch (e) { return false; }
+    addEventListener('devicemotion', onMotion);
+    addEventListener('deviceorientation', onOrient);
+    return true;
+  }
+
+  function screenAngle() {
+    if (screen.orientation && typeof screen.orientation.angle === 'number') return screen.orientation.angle;
+    return typeof window.orientation === 'number' ? window.orientation : 0;
+  }
+
+  /* ---------- 0合わせ ---------- */
+  function startZero() {
+    if (zeroing) return;
+    bias = { x: 0, y: 0, z: 0 };
+    zeroing = { c: L.biasCollector(1.0) };
+    note('0合わせ中… 置いたまま 1 秒', 1500);
+  }
+  function finishZero() {
+    const r = zeroing.c.done();
+    zeroing = null;
+    if (!r) { note('0合わせできませんでした（センサーの値が来ていません）', 2500); return; }
+    if (r.moved) { note('動いていたので 0合わせしませんでした。机に置いてもう一度', 3000); return; }
+    bias = r.bias;
+    sm.reset(); tr.clear();
+    note('0合わせしました（ずれ ' + Math.hypot(bias.x, bias.y, bias.z).toFixed(2) + ' m/s²）', 2500);
+  }
+
+  /* ---------- いま描くもの ---------- */
+  function liveState() {
+    return { orient: orient, screen: screenAngle(), a: cur, g: cur && set.showG ? L.apparentG(cur) : null,
+      trail: set.showTrail ? tr.list : null, scale: SCALES[set.scale] };
+  }
+  function state() {
+    if (frozen) return Object.assign({}, frozen, { scale: SCALES[set.scale], g: frozen.a && set.showG ? L.apparentG(frozen.a) : null,
+      trail: set.showTrail ? frozen.trailAll : null });
+    return liveState();
+  }
+
+  /* ---------- 数字の表示 ---------- */
+  let noteText = '', noteUntil = 0;
+  function note(s, ms) { noteText = s; noteUntil = performance.now() + ms; hud(); }
+  const sgn = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(1);
+  function hud() {
+    const s = state();
+    const sc = SCALES[set.scale] * 100;
+    if (!s.a) {
+      $('#hudMag').textContent = '— m/s²';
+      $('#hudSub').textContent = count ? '' : 'センサーの値を待っています';
+    } else {
+      const p = L.parts(s.a);
+      $('#hudMag').textContent = p.mag.toFixed(1) + ' m/s²';
+      let sub = '水平 ' + p.horiz.toFixed(1) + '　上下 ' + sgn(p.vert);
+      if (s.g) sub += '\ng − a ' + L.parts(s.g).mag.toFixed(1) + ' m/s²（真下から ' +
+        (Math.acos(Math.max(-1, Math.min(1, -s.g.y / L.parts(s.g).mag))) * 180 / Math.PI).toFixed(0) + '°）';
+      $('#hudSub').textContent = sub;
+    }
+    const last = HG.liveView.last();
+    let n = '矢印 1 m/s² = ' + (sc < 1 ? sc.toFixed(1) : sc.toFixed(0)) + ' cm（50 cm 先で）';
+    if (last && (last.info.cutA || last.info.cutG)) n += '\n長すぎる矢印は途中まで';
+    if (frozen) n = '■ 止めています\n' + n;
+    if (performance.now() < noteUntil) n = noteText + '\n' + n;
+    $('#hudNote').textContent = n;
+  }
+
+  /* ---------- 止める・再開 ---------- */
+  function freeze() {
+    const v = $('#camVid');
+    if (!frozen) {
+      if (!cur || !orient) return;
+      frozen = { orient: Object.assign({}, orient), screen: screenAngle(), a: Object.assign({}, cur),
+        trailAll: tr.list.map(p => Object.assign({}, p)) };
+      v.pause();
+      $('#freeze').textContent = '再開';
+    } else {
+      frozen = null;
+      v.play().catch(() => {});
+      $('#freeze').textContent = '止める';
+    }
+    hud();
+  }
+
+  /* ---------- ボタンの表示 ---------- */
+  function labels() {
+    const sc = SCALES[set.scale] * 100;
+    $('#scaleBtn').textContent = '矢印 ' + (sc < 1 ? sc.toFixed(1) : sc.toFixed(0)) + ' cm';
+    $('#smoothBtn').textContent = 'なめらか ' + SMOOTH[set.smooth].n;
+    $('#gBtn').classList.toggle('picked', !!set.showG);
+    $('#trailBtn').classList.toggle('picked', !!set.showTrail);
+  }
+
+  /* ---------- 保存：映像＋矢印＋数字を 1 枚に ---------- */
+  async function save() {
+    const v = $('#camVid'), cv = $('#camCv');
+    const W = cv.width, H = cv.height;
+    const out = document.createElement('canvas');
+    out.width = W; out.height = H;
+    const g = out.getContext('2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+    if (v.videoWidth) {          // 映像は画面と同じ切り取り（cover）
+      const k = Math.max(W / v.videoWidth, H / v.videoHeight), w = v.videoWidth * k, h = v.videoHeight * k;
+      g.drawImage(v, (W - w) / 2, (H - h) / 2, w, h);
+    }
+    g.drawImage(cv, 0, 0);
+    const px = Math.round(W / 22);
+    const lines = $('#hudSub').textContent.split('\n').filter(Boolean)
+      .concat([$('#scaleBtn').textContent.replace('矢印 ', '矢印 1 m/s² = ')]);
+    g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(0, 0, W, px * (1.9 + lines.length * 0.85));
+    g.fillStyle = '#fff'; g.font = '700 ' + px + 'px system-ui, sans-serif';
+    g.fillText($('#hudMag').textContent, px * 0.5, px * 1.3);
+    g.font = Math.round(px * 0.6) + 'px system-ui, sans-serif';
+    lines.forEach((t, i) => g.fillText(t, px * 0.5, px * (2.3 + i * 0.85)));
+    const blob = await new Promise(r => out.toBlob(r, 'image/png'));
+    if (!blob) return;
+    const name = 'accel-ar-' + new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '.png';
+    const file = new File([blob], name, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+
+  /* ---------- カメラ ---------- */
+  let stream = null, hudTimer = 0;
+  async function open() {
+    if (!await permit()) { alert('センサーが許可されませんでした。Safari を閉じて開き直すと、もう一度聞かれます。'); return; }
+    let camNote = '';
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+      const v = $('#camVid');
+      v.srcObject = stream;
+      await v.play().catch(() => {});
+    } catch (e) { camNote = 'カメラを開けませんでした（' + e.name + '）。矢印だけ出します'; }
+    $('#camView').classList.remove('hide');
+    HG.liveView.open($('#camCv'), state);
+    clearInterval(hudTimer);
+    hudTimer = setInterval(hud, 100);
+    if (camNote) note(camNote, 4000);
+    labels();
+  }
+  function close() {
+    HG.liveView.close();
+    clearInterval(hudTimer);
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null;
+    if (frozen) { frozen = null; $('#freeze').textContent = '止める'; }
+    $('#camView').classList.add('hide');
+  }
+
+  /* ---------- つなぐ ---------- */
+  if (!window.isSecureContext) $('#insecure').classList.remove('hide');
+  $('#signInfo').textContent = '加速度の符号：' + (signA < 0 ? '反転して使う' : 'そのまま使う') + '（' + signSrc + '）';
+  $('#open').addEventListener('click', open);
+  $('#camOff').addEventListener('click', close);
+  $('#freeze').addEventListener('click', freeze);
+  $('#zero').addEventListener('click', startZero);
+  $('#save').addEventListener('click', save);
+  $('#scaleBtn').addEventListener('click', () => { set.scale = (set.scale + 1) % SCALES.length; keep(); labels(); hud(); });
+  $('#smoothBtn').addEventListener('click', () => {
+    set.smooth = (set.smooth + 1) % SMOOTH.length; sm.setTau(SMOOTH[set.smooth].t); keep(); labels();
+  });
+  $('#gBtn').addEventListener('click', () => { set.showG = !set.showG; keep(); labels(); hud(); });
+  $('#trailBtn').addEventListener('click', () => { set.showTrail = !set.showTrail; keep(); labels(); });
+  labels();
+
+  /* テスト用（tools/test/live.js） */
+  HG.accelAR = { state: state, set: set, bias: () => bias, frozen: () => !!frozen, source: () => source,
+    signA: () => signA, count: () => count };
+})(window.HG = window.HG || {});

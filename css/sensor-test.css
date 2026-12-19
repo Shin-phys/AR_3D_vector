@@ -41,3 +41,13 @@ a.btn img{width:1px; height:1px; position:absolute; opacity:0;}
 .res-key .k small{color:#6b7480; font-size:12px; display:block;}
 #resWarn:empty{display:none;}
 details summary{cursor:pointer; padding:4px 0;}
+
+/* accel-ar.html（スマホの加速度を AR で） */
+.live-hud{position:absolute; left:8px; top:calc(8px + env(safe-area-inset-top)); color:#fff;
+          background:rgba(0,0,0,.5); padding:6px 10px; border-radius:8px; pointer-events:none; max-width:calc(100% - 16px);}
+.live-hud .big{font-size:30px; font-weight:800; font-variant-numeric:tabular-nums; line-height:1.1;}
+.live-hud .small{font-size:12px; white-space:pre-line; margin-top:2px;}
+.live-hud .small:empty{display:none;}
+#camView .cam-bar button{flex:1 1 22%;}
+#camView .cam-bar button{white-space:nowrap; font-size:12px;}
+.link-col{display:flex; flex-direction:column; align-items:flex-end; gap:2px;}
