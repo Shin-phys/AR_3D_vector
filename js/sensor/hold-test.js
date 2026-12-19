@@ -444,7 +444,6 @@
   $('#allRange').onclick = () => { $('#rA').value = 0; $('#rB').value = $('#rB').max; render(); };
   document.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => setView(b.dataset.view); });
   $('#copySum').onclick = () => { if (navigator.clipboard) navigator.clipboard.writeText($('#summary').textContent).then(() => { $('#copySum').textContent = 'コピーしました'; }); };
-  try { $('#summary').textContent = localStorage.getItem('hg3d-hold-test') || ''; } catch (e) { /* 無くても動く */ }
 
   /* テスト用（tools/test/hold.js） */
   HG.holdTest = { now: now, result: () => result, signA: () => signA, group: () => (r3 ? r3.group : null), _finishWith: (frames, sens, c, ori) => {
