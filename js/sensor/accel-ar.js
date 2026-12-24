@@ -171,21 +171,23 @@
     const last = HG.liveView.last();
     let n = '矢印 1 m/s² = ' + (sc < 1 ? sc.toFixed(1) : sc.toFixed(0)) + ' cm（50 cm 先で）';
     if (last && (last.info.cutA || last.info.cutG)) n += '\n長すぎる矢印は途中まで';
-    if (frozen) n = '■ 止めています' + (snap && snap.list.length > 1 ?
+    if (frozen && playing) n = '▶ 直前 3 秒をゆっくり再生中' + '\n' + n;
+    else if (frozen) n = '■ 止めています' + (snap && snap.list.length > 1 ?
       '（' + Math.max(0, snap.tEnd - frozen.t).toFixed(2) + ' 秒前' + (pick === snap.peak ? '・いちばん大きい' : '') + '）' : '') + '\n' + n;
     if (performance.now() < noteUntil) n = noteText + '\n' + n;
     $('#hudNote').textContent = n;
   }
 
   /* ---------- 止める・再開 ----------
-     止めると、直前 3 秒の中で加速度がいちばん大きいコマを出す。スライダーと ◀ ▶ で前後に選べる。
+     止めると、直前 3 秒をまず半分の速さで一度再生し（速度の変化＝流れの中で矢印を見る）、
+     終わったら加速度がいちばん大きいコマで止まる。スライダー・グラフ・◀ ▶ で前後に選べる。
      加速している最中に押さなくてよい（動かし終わってから押せばよい）。 */
   function freeze() {
     const v = $('#camVid');
     if (!frozen) {
       if (!cur || !orient) return;
       snap = rec.snapshot(TRAIL_SPAN);
-      if (snap.list.length) { showPick(snap.peak); }
+      if (snap.list.length) { showPick(snap.list.length > 1 ? 0 : snap.peak); }
       else {                      // まだコマが無い（開いた直後）：いまのものだけ
         snap = null;
         frozen = { t: performance.now() / 1000, slot: null, orient: Object.assign({}, orient), screen: screenAngle(),
@@ -194,7 +196,9 @@
       v.pause();
       $('#freeze').textContent = '再開';
       $('#scrubRow').classList.toggle('hide', !snap || snap.list.length < 2);
+      if (snap && snap.list.length > 1) { drawGraph(); play(); }
     } else {
+      stopPlay();
       frozen = null; snap = null;
       $('#freezeCv').classList.add('hide');
       $('#scrubRow').classList.add('hide');
@@ -217,7 +221,65 @@
       fc.getContext('2d').drawImage(src, 0, 0);
       fc.classList.remove('hide');
     } else fc.classList.add('hide');
+    drawGraph();
     hud();
+  }
+
+  /* ---------- 再生（半分の速さ。コマの間隔は記録したときの時刻どおり） ---------- */
+  const SLOW = 0.5;
+  let playing = false, playTimer = 0;
+  function play() {
+    if (!snap || snap.list.length < 2) return;
+    stopPlay();
+    playing = true;
+    $('#playF').textContent = '■';
+    showPick(0);
+    const step = () => {
+      if (!playing) return;
+      if (pick >= snap.list.length - 1) { stopPlay(); showPick(snap.peak); return; }   // 終わったら最大の瞬間へ
+      const dt = snap.list[pick + 1].t - snap.list[pick].t;
+      playTimer = setTimeout(() => { showPick(pick + 1); step(); }, Math.max(10, dt / SLOW * 1000));
+    };
+    step();
+  }
+  function stopPlay() {
+    playing = false; clearTimeout(playTimer);
+    $('#playF').textContent = '▶ 再生';
+  }
+  /** 手で選んだら再生をやめる */
+  const byHand = i => { stopPlay(); showPick(i); };
+
+  /* ---------- 加速度の大きさのグラフ（直前 3 秒）：山の位置と、いま見ているコマ ---------- */
+  function drawGraph() {
+    const cv = $('#scrubGraph');
+    if (!snap || snap.list.length < 2 || !cv.clientWidth) return;
+    const dpr = Math.min(2, devicePixelRatio || 1), W = Math.round(cv.clientWidth * dpr), H = Math.round(cv.clientHeight * dpr);
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const g = cv.getContext('2d'), list = snap.list, n = list.length;
+    const t0 = list[0].t, t1 = list[n - 1].t, mags = list.map(f => Math.hypot(f.a.x, f.a.y, f.a.z));
+    const top = Math.max(1, Math.max.apply(null, mags) * 1.1), pad = 3 * dpr;
+    const X = t => pad + (W - 2 * pad) * (t - t0) / (t1 - t0 || 1), Y = m => H - pad - (H - 2 * pad) * m / top;
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = 'rgba(255,122,0,.25)'; g.strokeStyle = '#ff9a3c'; g.lineWidth = 2 * dpr;
+    g.beginPath(); g.moveTo(X(t0), Y(0));
+    list.forEach((f, i) => g.lineTo(X(f.t), Y(mags[i])));
+    g.lineTo(X(t1), Y(0)); g.closePath(); g.fill();
+    g.beginPath(); list.forEach((f, i) => (i ? g.lineTo : g.moveTo).call(g, X(f.t), Y(mags[i]))); g.stroke();
+    const pk = list[snap.peak];                                   // 最大の印
+    g.fillStyle = '#ffd400'; g.beginPath(); g.arc(X(pk.t), Y(mags[snap.peak]), 4 * dpr, 0, 7); g.fill();
+    g.strokeStyle = '#fff'; g.lineWidth = 2 * dpr;               // いま見ているコマ
+    g.beginPath(); g.moveTo(X(list[pick].t), 0); g.lineTo(X(list[pick].t), H); g.stroke();
+    g.fillStyle = 'rgba(255,255,255,.8)'; g.font = (10 * dpr) + 'px system-ui, sans-serif';
+    g.fillText(mags[snap.peak].toFixed(1) + ' m/s²', Math.min(X(pk.t) + 6 * dpr, W - 52 * dpr), 12 * dpr);
+  }
+  /** グラフを触った位置のコマへ */
+  function graphPick(e) {
+    if (!snap || snap.list.length < 2) return;
+    const r = $('#scrubGraph').getBoundingClientRect(), list = snap.list;
+    const t = list[0].t + (list[list.length - 1].t - list[0].t) * Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    let best = 0;
+    list.forEach((f, i) => { if (Math.abs(f.t - t) < Math.abs(list[best].t - t)) best = i; });
+    byHand(best);
   }
 
   /* ---------- ボタンの表示 ---------- */
@@ -299,10 +361,14 @@
   $('#freeze').addEventListener('click', freeze);
   $('#zero').addEventListener('click', startZero);
   $('#save').addEventListener('click', save);
-  $('#scrub').addEventListener('input', e => showPick(+e.target.value));
-  $('#prevF').addEventListener('click', () => showPick(pick - 1));
-  $('#nextF').addEventListener('click', () => showPick(pick + 1));
-  $('#peakF').addEventListener('click', () => snap && showPick(snap.peak));
+  $('#scrub').addEventListener('input', e => byHand(+e.target.value));
+  $('#prevF').addEventListener('click', () => byHand(pick - 1));
+  $('#nextF').addEventListener('click', () => byHand(pick + 1));
+  $('#peakF').addEventListener('click', () => snap && byHand(snap.peak));
+  $('#playF').addEventListener('click', () => { if (playing) stopPlay(); else play(); hud(); });
+  const gcv = $('#scrubGraph');
+  gcv.addEventListener('pointerdown', e => { gcv.setPointerCapture(e.pointerId); graphPick(e); });
+  gcv.addEventListener('pointermove', e => { if (e.buttons) graphPick(e); });
   $('#scaleBtn').addEventListener('click', () => { set.scale = (set.scale + 1) % SCALES.length; keep(); labels(); hud(); });
   $('#smoothBtn').addEventListener('click', () => {
     set.smooth = (set.smooth + 1) % SMOOTH.length; sm.setTau(SMOOTH[set.smooth].t); keep(); labels();
@@ -313,6 +379,6 @@
 
   /* テスト用（tools/test/live.js） */
   HG.accelAR = { state: state, set: set, bias: () => bias, frozen: () => !!frozen, source: () => source,
-    snap: () => snap, pick: () => pick, show: showPick,
+    snap: () => snap, pick: () => pick, show: byHand, playing: () => playing,
     signA: () => signA, count: () => count };
 })(window.HG = window.HG || {});

@@ -37,7 +37,7 @@
   <ol class="steps-list">
     <li>「カメラを開く」を押して、センサーとカメラを許可する</li>
     <li>スマホを持って動かす。<b style="color:#e06a00">橙の矢印</b>がスマホの加速度</li>
-    <li>動かし終わってから「止める」。直前 3 秒の中で、加速度がいちばん大きかった瞬間が出る（スライダーで前後に選べる）</li>
+    <li>動かし終わってから「止める」。直前 3 秒をゆっくり再生したあと、加速度がいちばん大きかった瞬間で止まる（グラフやスライダーで前後に選べる）</li>
   </ol>
   <div class="sub warn spaced-sm hide" id="insecure">https で開いていないので、センサーとカメラが使えません。GitHub Pages の URL で開いてください。</div>
   <button id="open" class="primary spaced">カメラを開く</button>
@@ -68,10 +68,14 @@
     <div class="small mono" id="hudNote"></div>
   </div>
   <div class="scrub-row hide" id="scrubRow">
-    <button id="prevF" aria-label="1 コマ前">◀</button>
-    <input type="range" id="scrub" min="0" max="0" step="1" value="0" aria-label="止めた中のどの瞬間か">
-    <button id="nextF" aria-label="1 コマ後">▶</button>
-    <button id="peakF">最大</button>
+    <canvas id="scrubGraph" aria-label="直前 3 秒の加速度の大きさ（触るとその瞬間へ）"></canvas>
+    <div class="scrub-ctl">
+      <button id="playF">▶ 再生</button>
+      <button id="prevF" aria-label="1 コマ前">◀</button>
+      <input type="range" id="scrub" min="0" max="0" step="1" value="0" aria-label="止めた中のどの瞬間か">
+      <button id="nextF" aria-label="1 コマ後">▶</button>
+      <button id="peakF">最大</button>
+    </div>
   </div>
   <div class="cam-bar">
     <button id="freeze" class="primary">止める</button>

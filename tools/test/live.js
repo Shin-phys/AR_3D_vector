@@ -130,17 +130,19 @@ async function openPage(br, srv, init) {
 
   if (SHOTS) await pg.screenshot({ path: path.join(OUT, 'live-wall.png') });
 
-  /* 止める */
+  /* 止める：まず直前 3 秒をゆっくり再生する */
   await pg.click('#freeze');
-  const f1 = await pg.evaluate(() => HG.accelAR.state().a);
-  await pg.waitForTimeout(400);
-  const f2 = await pg.evaluate(() => HG.accelAR.state().a);
+  const p1 = await pg.evaluate(() => ({ pick: HG.accelAR.pick(), playing: HG.accelAR.playing() }));
+  await pg.waitForTimeout(500);
+  const p2 = await pg.evaluate(() => ({ pick: HG.accelAR.pick(), playing: HG.accelAR.playing() }));
   const paused = await pg.evaluate(() => document.querySelector('#camVid').paused);
-  check('止める：矢印と映像がその瞬間で止まる', f1.x === f2.x && f1.y === f2.y && paused && (await pg.textContent('#freeze')) === '再開');
+  check('止める：映像を止め、直前 3 秒を始めから再生する', p1.playing && p1.pick <= 1 && p2.pick > p1.pick && paused && (await pg.textContent('#freeze')) === '再開',
+    '0.5 秒で ' + p1.pick + ' → ' + p2.pick + ' コマ目');
+  check('再生は半分の速さ（15 コマ/秒 → 0.5 秒で約 4 コマ）', p2.pick - p1.pick >= 3 && p2.pick - p1.pick <= 5);
+  check('再生中と画面で知らせる', /ゆっくり再生中/.test(await pg.textContent('#hudNote')));
   await pg.click('#freeze');
   await pg.waitForTimeout(200);
-  const f3 = await pg.evaluate(() => HG.accelAR.state().a);
-  check('再開：また動く', f3.x !== f2.x && !(await pg.evaluate(() => document.querySelector('#camVid').paused)));
+  check('再開：また動く', !(await pg.evaluate(() => document.querySelector('#camVid').paused)) && !(await pg.evaluate(() => HG.accelAR.playing())));
 
   /* 押して止める動きのあとで「止める」→ 直前 3 秒の中のいちばん大きい瞬間が出る */
   await pg.evaluate(() => { window.__sim.mode = 'still'; });
@@ -148,12 +150,13 @@ async function openPage(br, srv, init) {
   await pg.evaluate(() => { const s = window.__sim; s.mode = 'pulse'; s.p0 = (performance.now() - s.t0) / 1000 + 0.2; });
   await pg.waitForTimeout(1200);                      // 押し終わってから押す
   await pg.click('#freeze');
+  await pg.waitForFunction(() => !HG.accelAR.playing(), null, { timeout: 9000 });   // 再生が終わるまで
   const rw = await pg.evaluate(() => {
     const sn = HG.accelAR.snap(), s = HG.accelAR.state();
     return { n: sn.list.length, peak: sn.peak, pick: HG.accelAR.pick(), mag: Math.hypot(s.a.x, s.a.y, s.a.z), ago: sn.tEnd - sn.list[sn.peak].t,
       img: !document.querySelector('#freezeCv').classList.contains('hide'), row: !document.querySelector('#scrubRow').classList.contains('hide') };
   });
-  check('止める：押し終わってから押しても、いちばん大きい瞬間が出る', rw.pick === rw.peak && rw.mag > 5.5 && rw.ago > 0.6 && rw.ago < 1.4,
+  check('再生が終わると、いちばん大きい瞬間で止まる（押し終わってから押してよい）', rw.pick === rw.peak && rw.mag > 5.5 && rw.ago > 0.6 && rw.ago < 1.4,
     rw.mag.toFixed(2) + ' m/s²（山 6）、' + rw.ago.toFixed(2) + ' 秒前、コマ ' + rw.n);
   check('止める：そのときの映像のコマとスライダーを出す', rw.img && rw.row && rw.n > 20);
   check('止める：何秒前か・いちばん大きいかを画面で知らせる', /秒前・いちばん大きい/.test(await pg.textContent('#hudNote')));
@@ -164,6 +167,17 @@ async function openPage(br, srv, init) {
   await pg.evaluate(() => { const r = document.querySelector('#scrub'); r.value = 0; r.dispatchEvent(new Event('input')); });
   const first = await pg.evaluate(() => Math.hypot(...['x', 'y', 'z'].map(k => HG.accelAR.state().a[k])));
   check('スライダーでいちばん前へ（押す前は小さい）', first < 0.5, first.toFixed(2) + ' m/s²');
+  /* グラフを触るとその瞬間へ */
+  const gb = await pg.locator('#scrubGraph').boundingBox();
+  await pg.mouse.click(gb.x + 3, gb.y + gb.height / 2);
+  check('グラフの左端を触ると、いちばん前のコマへ', await pg.evaluate(() => HG.accelAR.pick() === 0));
+  const gd = await pg.evaluate(() => { const c = document.querySelector('#scrubGraph'); return c.width > 100 && c.height > 30; });
+  check('加速度の大きさのグラフを描く', gd);
+  await pg.click('#playF');
+  await pg.waitForTimeout(300);
+  check('「再生」でもう一度流す', await pg.evaluate(() => HG.accelAR.playing() && HG.accelAR.pick() > 0));
+  await pg.click('#nextF');
+  check('手で動かすと再生をやめる', await pg.evaluate(() => !HG.accelAR.playing()));
   await pg.click('#peakF');
   check('「最大」でいちばん大きい瞬間に戻る', await pg.evaluate(() => HG.accelAR.pick() === HG.accelAR.snap().peak));
   const dl0 = pg.waitForEvent('download', { timeout: 5000 }).catch(() => null);
