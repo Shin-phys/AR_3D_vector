@@ -496,6 +496,20 @@ console.log('\n[計算] スマホの加速度を AR で（なめらかに・0合
   check('矢印の長さの上限', L.arrowLen(20, 0.02, 0.24).cut && L.arrowLen(20, 0.02, 0.24).len === 0.24 && !L.arrowLen(5, 0.02, 0.24).cut);
   const tl = L.trail(0.8); for (let i = 0; i <= 120; i++) tl.push(i / 60, { x: i, y: 0, z: 0 });
   check('先端の跡：直近 0.8 秒だけ残す', tl.list.length === 49 && tl.list[0].x === 72, tl.list.length + ' 個');
+  /* 巻き戻し：直前 3 秒を覚え、止めたらいちばん大きい瞬間を選ぶ */
+  const rc = L.recorder(3);
+  for (let i = 0; i <= 300; i++) {                     // 5 秒ぶん。4.0〜4.6 秒に押して止める（山は 4.3 秒）
+    const t = i / 60, u = t - 4.0, ax = (u >= 0 && u <= 0.6) ? 6 * Math.sin(Math.PI * u / 0.6) : 0;
+    rc.sensor(t, { x: ax, y: 0, z: 0 });
+    if (i % 4 === 0) rc.frame(t, { slot: (i / 4) % 45, orient: { alpha: 0, beta: 90, gamma: 0 }, screen: 0 });
+  }
+  const sn = rc.snapshot(0.8), pk = sn.list[sn.peak];
+  check('巻き戻し：直前 3 秒だけ覚える', rc.sens[0].t >= 2 - 1e-9 && sn.list[0].t >= 2 - 1e-9 && sn.list.length <= 46, 'コマ ' + sn.list.length + '、センサー ' + rc.sens.length);
+  check('巻き戻し：いちばん大きい瞬間を選ぶ', Math.abs(pk.t - 4.3) < 0.04 && pk.a.x > 5.9, (5 - pk.t).toFixed(2) + ' 秒前、' + pk.a.x.toFixed(2) + ' m/s²');
+  check('巻き戻し：コマごとに先端の跡（直前 0.8 秒）', pk.trailAll.length >= 47 && pk.trailAll[pk.trailAll.length - 1].t <= pk.t);
+  check('時刻で値をとる（間は直線で）', Math.abs(L.atTime([{ t: 0, x: 0, y: 0, z: 0 }, { t: 1, x: 2, y: 4, z: 0 }], 0.25).y - 1) < 1e-12);
+  rc.frame(5.1, { slot: 3, orient: {}, screen: 0 });
+  check('巻き戻し：使い回したキャンバスの古いコマは消す', rc.frames.filter(f => f.slot === 3).length === 1);
 }
 
 console.log(fails ? '\n' + fails + ' 件失敗' : '\nすべて通りました');

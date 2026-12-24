@@ -86,5 +86,54 @@
     };
   }
 
-  HG.live = { smoother, biasCollector, apparentG, parts, arrowLen, trail, G };
+  /* ---------- 巻き戻し（止めてから、直前の数秒の中で瞬間を選ぶ） ----------
+     加速している最中にボタンを押すのは難しい。そこで、いつも直前 span 秒ぶんの
+     センサーの値（なめらかにしたあと）と映像のコマを覚えておき、止めたあとで選ばせる。 */
+
+  /** 時刻 t の値（前後の 2 つから直線で。範囲の外は端の値） */
+  function atTime(list, t) {
+    const n = list.length;
+    if (!n) return null;
+    if (t <= list[0].t) return { x: list[0].x, y: list[0].y, z: list[0].z };
+    if (t >= list[n - 1].t) return { x: list[n - 1].x, y: list[n - 1].y, z: list[n - 1].z };
+    let lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (list[m].t <= t) lo = m; else hi = m; }
+    const p = list[lo], q = list[hi], k = (t - p.t) / (q.t - p.t || 1);
+    return { x: p.x + k * (q.x - p.x), y: p.y + k * (q.y - p.y), z: p.z + k * (q.z - p.z) };
+  }
+
+  /** 直前 span 秒を覚える入れ物。センサー（毎回）とコマ（ときどき）を別々にためる */
+  function recorder(span) {
+    const sens = [], frames = [];
+    const prune = (list, t) => { while (list.length && t - list[0].t > span) list.shift(); };
+    return {
+      sensor(t, a) { sens.push({ t: t, x: a.x, y: a.y, z: a.z }); prune(sens, t); },
+      /** info：{slot（映像を入れたキャンバスの番号、無ければ null）, orient, screen} */
+      frame(t, info) {
+        if (info.slot !== null && info.slot !== undefined) {
+          for (let i = frames.length - 1; i >= 0; i--) if (frames[i].slot === info.slot) frames.splice(i, 1);
+        }
+        frames.push(Object.assign({ t: t }, info)); prune(frames, t);
+      },
+      clear() { sens.length = 0; frames.length = 0; },
+      get sens() { return sens; },
+      get frames() { return frames; },
+      /**
+       * 止めた瞬間に呼ぶ：コマごとに、そのときの加速度と先端の跡（直前 trailSpan 秒）を付けて返す。
+       * peak はいちばん加速度が大きいコマ。
+       */
+      snapshot(trailSpan) {
+        const list = frames.map(f => {
+          const a = atTime(sens, f.t);
+          const tr = sens.filter(p => p.t <= f.t && f.t - p.t <= trailSpan).map(p => ({ t: p.t, x: p.x, y: p.y, z: p.z }));
+          return Object.assign({}, f, { a: a, trailAll: tr });
+        }).filter(f => f.a);
+        let peak = list.length - 1, best = -1;
+        list.forEach((f, i) => { const m = Math.hypot(f.a.x, f.a.y, f.a.z); if (m > best) { best = m; peak = i; } });
+        return { list: list, peak: peak, tEnd: sens.length ? sens[sens.length - 1].t : 0 };
+      }
+    };
+  }
+
+  HG.live = { smoother, biasCollector, apparentG, parts, arrowLen, trail, atTime, recorder, G };
 })(typeof window !== 'undefined' ? (window.HG = window.HG || {}) : (globalThis.HG = globalThis.HG || {}));

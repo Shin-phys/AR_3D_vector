@@ -43,6 +43,9 @@ function simulator() {
     const w = 2 * Math.PI / 1.0, R = 0.1;
     let lin = { x: 0, y: 0, z: 0 };
     if (s.mode === 'wall') lin = { x: -w * w * R * Math.cos(w * t), y: 0, z: -w * w * R * Math.sin(w * t) };   // 東・上の面
+    if (s.mode === 'pulse') {           // 東へ押して止める：0.6 秒、山は 6 m/s²（始まりは s.p0）
+      const u = t - s.p0; if (u >= 0 && u <= 0.6) lin = { x: 6 * Math.sin(Math.PI * u / 0.6), y: 0, z: 0 };
+    }
     if (s.mode === 'desk') lin = { x: -w * w * R * Math.cos(w * t), y: -w * w * R * Math.sin(w * t), z: 0 };   // 東・北の面
     if (s.twist) s.o = { alpha: 25 * Math.sin(1.7 * t), beta: 40 + 20 * Math.sin(2.3 * t), gamma: 15 * Math.cos(1.1 * t) };
     s.expect = { x: lin.x, y: lin.z, z: -lin.y };           // three の世界（x 東・y 上・z 南）
@@ -138,6 +141,40 @@ async function openPage(br, srv, init) {
   await pg.waitForTimeout(200);
   const f3 = await pg.evaluate(() => HG.accelAR.state().a);
   check('再開：また動く', f3.x !== f2.x && !(await pg.evaluate(() => document.querySelector('#camVid').paused)));
+
+  /* 押して止める動きのあとで「止める」→ 直前 3 秒の中のいちばん大きい瞬間が出る */
+  await pg.evaluate(() => { window.__sim.mode = 'still'; });
+  await pg.waitForTimeout(1800);                      // 押す前は止まっている
+  await pg.evaluate(() => { const s = window.__sim; s.mode = 'pulse'; s.p0 = (performance.now() - s.t0) / 1000 + 0.2; });
+  await pg.waitForTimeout(1200);                      // 押し終わってから押す
+  await pg.click('#freeze');
+  const rw = await pg.evaluate(() => {
+    const sn = HG.accelAR.snap(), s = HG.accelAR.state();
+    return { n: sn.list.length, peak: sn.peak, pick: HG.accelAR.pick(), mag: Math.hypot(s.a.x, s.a.y, s.a.z), ago: sn.tEnd - sn.list[sn.peak].t,
+      img: !document.querySelector('#freezeCv').classList.contains('hide'), row: !document.querySelector('#scrubRow').classList.contains('hide') };
+  });
+  check('止める：押し終わってから押しても、いちばん大きい瞬間が出る', rw.pick === rw.peak && rw.mag > 5.5 && rw.ago > 0.6 && rw.ago < 1.4,
+    rw.mag.toFixed(2) + ' m/s²（山 6）、' + rw.ago.toFixed(2) + ' 秒前、コマ ' + rw.n);
+  check('止める：そのときの映像のコマとスライダーを出す', rw.img && rw.row && rw.n > 20);
+  check('止める：何秒前か・いちばん大きいかを画面で知らせる', /秒前・いちばん大きい/.test(await pg.textContent('#hudNote')));
+  if (SHOTS) await pg.screenshot({ path: path.join(OUT, 'live-rewind.png') });
+  await pg.click('#prevF'); await pg.click('#prevF');
+  const back = await pg.evaluate(() => ({ pick: HG.accelAR.pick(), peak: HG.accelAR.snap().peak, sl: +document.querySelector('#scrub').value }));
+  check('◀ で前のコマへ（スライダーも動く）', back.pick === back.peak - 2 && back.sl === back.pick);
+  await pg.evaluate(() => { const r = document.querySelector('#scrub'); r.value = 0; r.dispatchEvent(new Event('input')); });
+  const first = await pg.evaluate(() => Math.hypot(...['x', 'y', 'z'].map(k => HG.accelAR.state().a[k])));
+  check('スライダーでいちばん前へ（押す前は小さい）', first < 0.5, first.toFixed(2) + ' m/s²');
+  await pg.click('#peakF');
+  check('「最大」でいちばん大きい瞬間に戻る', await pg.evaluate(() => HG.accelAR.pick() === HG.accelAR.snap().peak));
+  const dl0 = pg.waitForEvent('download', { timeout: 5000 }).catch(() => null);
+  await pg.click('#save');
+  const d0 = await dl0;
+  check('止めたまま保存：選んだ瞬間の画像になる', !!d0);
+  if (d0) await d0.saveAs(path.join(OUT, 'live-save-rewind.png'));
+  await pg.click('#freeze');
+  check('再開：コマとスライダーを消す', await pg.evaluate(() => document.querySelector('#freezeCv').classList.contains('hide') && document.querySelector('#scrubRow').classList.contains('hide')));
+  await pg.evaluate(() => { window.__sim.mode = 'wall'; });
+  await pg.waitForTimeout(300);
 
   /* g − a と 跡 */
   await pg.click('#gBtn');

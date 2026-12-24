@@ -35,7 +35,42 @@
   const sm = L.smoother(SMOOTH[set.smooth].t);
   const tr = L.trail(TRAIL_SPAN);
   let orient = null, cur = null, bias = { x: 0, y: 0, z: 0 }, zeroing = null, source = null, count = 0;
-  let frozen = null;            // 止めているときの、その瞬間のもの
+  let frozen = null;            // 止めているときの、選んでいるコマ
+  let snap = null, pick = 0;    // 止めたときの直前 3 秒（live.js recorder.snapshot）と、選んでいる番号
+
+  /* ---------- 巻き戻し用：直前 3 秒の映像のコマ（15 コマ/秒）とセンサーの値 ----------
+     コマは画面と同じ切り取り（cover）で、幅 400 px の小さなキャンバスに入れて使い回す（45 枚 ≈ 50 MB）。 */
+  const REWIND = 3, FPS = 15, NSLOT = REWIND * FPS, FW = 400;
+  const rec = L.recorder(REWIND);
+  let pool = [], slotNext = 0, lastCap = 0;
+  function poolFit() {
+    const h = Math.round(FW * innerHeight / innerWidth);
+    if (pool.length && pool[0].height === h) return;
+    pool = [];
+    for (let i = 0; i < NSLOT; i++) { const c = document.createElement('canvas'); c.width = FW; c.height = h; pool.push(c); }
+    rec.clear();
+  }
+  function coverDraw(g, v, W, H) {
+    const k = Math.max(W / v.videoWidth, H / v.videoHeight), w = v.videoWidth * k, h = v.videoHeight * k;
+    g.drawImage(v, (W - w) / 2, (H - h) / 2, w, h);
+  }
+  let capRaf = 0;
+  function capture() {
+    capRaf = requestAnimationFrame(capture);
+    if (frozen || !orient) return;
+    const now = performance.now() / 1000;
+    if (now - lastCap < 1 / FPS - 0.004) return;
+    lastCap = now;
+    const v = $('#camVid');
+    let slot = null;
+    if (v.videoWidth && v.readyState >= 2) {
+      poolFit();
+      slot = slotNext; slotNext = (slotNext + 1) % NSLOT;
+      const c = pool[slot];
+      coverDraw(c.getContext('2d'), v, c.width, c.height);
+    }
+    rec.frame(now, { slot: slot, orient: Object.assign({}, orient), screen: screenAngle() });
+  }
 
   const vec = o => (o && o.x !== null && o.x !== undefined) ? { x: o.x, y: o.y, z: o.z } : null;
 
@@ -64,6 +99,7 @@
     const w = M.threeFromEarth(M.earthFromDevice(dv, orient.alpha, orient.beta, orient.gamma));
     cur = sm.push(t, w);
     tr.push(t, cur);
+    rec.sensor(performance.now() / 1000, cur);
   }
   function onOrient(e) {
     if (e.beta === null) return;
@@ -135,25 +171,52 @@
     const last = HG.liveView.last();
     let n = '矢印 1 m/s² = ' + (sc < 1 ? sc.toFixed(1) : sc.toFixed(0)) + ' cm（50 cm 先で）';
     if (last && (last.info.cutA || last.info.cutG)) n += '\n長すぎる矢印は途中まで';
-    if (frozen) n = '■ 止めています\n' + n;
+    if (frozen) n = '■ 止めています' + (snap && snap.list.length > 1 ?
+      '（' + Math.max(0, snap.tEnd - frozen.t).toFixed(2) + ' 秒前' + (pick === snap.peak ? '・いちばん大きい' : '') + '）' : '') + '\n' + n;
     if (performance.now() < noteUntil) n = noteText + '\n' + n;
     $('#hudNote').textContent = n;
   }
 
-  /* ---------- 止める・再開 ---------- */
+  /* ---------- 止める・再開 ----------
+     止めると、直前 3 秒の中で加速度がいちばん大きいコマを出す。スライダーと ◀ ▶ で前後に選べる。
+     加速している最中に押さなくてよい（動かし終わってから押せばよい）。 */
   function freeze() {
     const v = $('#camVid');
     if (!frozen) {
       if (!cur || !orient) return;
-      frozen = { orient: Object.assign({}, orient), screen: screenAngle(), a: Object.assign({}, cur),
-        trailAll: tr.list.map(p => Object.assign({}, p)) };
+      snap = rec.snapshot(TRAIL_SPAN);
+      if (snap.list.length) { showPick(snap.peak); }
+      else {                      // まだコマが無い（開いた直後）：いまのものだけ
+        snap = null;
+        frozen = { t: performance.now() / 1000, slot: null, orient: Object.assign({}, orient), screen: screenAngle(),
+          a: Object.assign({}, cur), trailAll: tr.list.map(p => Object.assign({}, p)) };
+      }
       v.pause();
       $('#freeze').textContent = '再開';
+      $('#scrubRow').classList.toggle('hide', !snap || snap.list.length < 2);
     } else {
-      frozen = null;
+      frozen = null; snap = null;
+      $('#freezeCv').classList.add('hide');
+      $('#scrubRow').classList.add('hide');
       v.play().catch(() => {});
       $('#freeze').textContent = '止める';
     }
+    hud();
+  }
+  /** 止めた中の i 番目のコマを出す */
+  function showPick(i) {
+    if (!snap || !snap.list.length) return;
+    pick = Math.max(0, Math.min(snap.list.length - 1, i));
+    frozen = snap.list[pick];
+    const sc = $('#scrub');
+    sc.max = snap.list.length - 1; sc.value = pick;
+    const fc = $('#freezeCv');
+    if (frozen.slot !== null && pool[frozen.slot]) {
+      const src = pool[frozen.slot];
+      fc.width = src.width; fc.height = src.height;
+      fc.getContext('2d').drawImage(src, 0, 0);
+      fc.classList.remove('hide');
+    } else fc.classList.add('hide');
     hud();
   }
 
@@ -174,10 +237,8 @@
     out.width = W; out.height = H;
     const g = out.getContext('2d');
     g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
-    if (v.videoWidth) {          // 映像は画面と同じ切り取り（cover）
-      const k = Math.max(W / v.videoWidth, H / v.videoHeight), w = v.videoWidth * k, h = v.videoHeight * k;
-      g.drawImage(v, (W - w) / 2, (H - h) / 2, w, h);
-    }
+    if (frozen && frozen.slot !== null && pool[frozen.slot]) g.drawImage(pool[frozen.slot], 0, 0, W, H);   // 止めて選んだコマ
+    else if (v.videoWidth) coverDraw(g, v, W, H);          // 映像は画面と同じ切り取り（cover）
     g.drawImage(cv, 0, 0);
     const px = Math.round(W / 22);
     const lines = $('#hudSub').textContent.split('\n').filter(Boolean)
@@ -216,6 +277,7 @@
     HG.liveView.open($('#camCv'), state);
     clearInterval(hudTimer);
     hudTimer = setInterval(hud, 100);
+    rec.clear(); cancelAnimationFrame(capRaf); capture();
     if (camNote) note(camNote, 4000);
     labels();
   }
@@ -224,7 +286,8 @@
     clearInterval(hudTimer);
     if (stream) stream.getTracks().forEach(t => t.stop());
     stream = null;
-    if (frozen) { frozen = null; $('#freeze').textContent = '止める'; }
+    cancelAnimationFrame(capRaf);
+    if (frozen) freeze();
     $('#camView').classList.add('hide');
   }
 
@@ -236,6 +299,10 @@
   $('#freeze').addEventListener('click', freeze);
   $('#zero').addEventListener('click', startZero);
   $('#save').addEventListener('click', save);
+  $('#scrub').addEventListener('input', e => showPick(+e.target.value));
+  $('#prevF').addEventListener('click', () => showPick(pick - 1));
+  $('#nextF').addEventListener('click', () => showPick(pick + 1));
+  $('#peakF').addEventListener('click', () => snap && showPick(snap.peak));
   $('#scaleBtn').addEventListener('click', () => { set.scale = (set.scale + 1) % SCALES.length; keep(); labels(); hud(); });
   $('#smoothBtn').addEventListener('click', () => {
     set.smooth = (set.smooth + 1) % SMOOTH.length; sm.setTau(SMOOTH[set.smooth].t); keep(); labels();
@@ -246,5 +313,6 @@
 
   /* テスト用（tools/test/live.js） */
   HG.accelAR = { state: state, set: set, bias: () => bias, frozen: () => !!frozen, source: () => source,
+    snap: () => snap, pick: () => pick, show: showPick,
     signA: () => signA, count: () => count };
 })(window.HG = window.HG || {});
