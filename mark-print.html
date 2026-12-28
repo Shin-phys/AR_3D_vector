@@ -10,6 +10,8 @@
      白い紙に黒い丸（直径 5 cm）と、印刷の大きさを確かめる 10 cm の目盛り。
      ★ 印刷は「実際のサイズ」（100%）で。用紙に合わせて縮むと直径が変わる。★
      刷ったら定規で直径を測り、その値を hold-test.html に入れる（ちょうど 5 cm でなくてよい）。
+     丸と目盛りは背景色で塗らない（SVG の図形と枠線で描く）。ブラウザは印刷のとき背景を省くため、
+     背景色で塗ると、画面では見えても紙では消える。
      丸のまわりに白い縁を残すこと（黒い丸は「まわりの白より暗い所」として追うので）。
      ===================================================================== -->
 <style>
@@ -18,9 +20,9 @@
   .note { font-size: 13px; line-height: 1.6; max-width: 170mm; }
   .sheet { display: grid; grid-template-columns: repeat(2, 80mm); gap: 10mm; margin-top: 8mm; }
   .cell { width: 80mm; height: 80mm; display: flex; align-items: center; justify-content: center; border: 0.3mm dashed #bbb; }
-  .dot { width: 50mm; height: 50mm; border-radius: 50%; background: #000; }
+  .dot { width: 50mm; height: 50mm; display: block; flex: none; }
   .ruler { margin-top: 8mm; width: 100mm; border-top: 0.6mm solid #000; position: relative; height: 6mm; }
-  .ruler i { position: absolute; top: 0; width: 0.4mm; height: 3mm; background: #000; }
+  .ruler i { position: absolute; top: 0; width: 0; height: 3mm; border-left: 0.4mm solid #000; }
   .ruler i.m { height: 5mm; }
   .rl { font-size: 12px; }
   @media print { .screen-only { display: none; } body { margin: 0; } }
@@ -33,10 +35,10 @@
   その値を「持って動かす」のページに入れてください。<br><button onclick="print()">印刷する</button></span>
 </div>
 <div class="sheet">
-  <div class="cell"><div class="dot"></div></div>
-  <div class="cell"><div class="dot"></div></div>
-  <div class="cell"><div class="dot"></div></div>
-  <div class="cell"><div class="dot"></div></div>
+  <div class="cell"><svg class="dot" viewBox="0 0 50 50" role="img" aria-label="黒い丸"><circle cx="25" cy="25" r="25" fill="#000"/></svg></div>
+  <div class="cell"><svg class="dot" viewBox="0 0 50 50" role="img" aria-label="黒い丸"><circle cx="25" cy="25" r="25" fill="#000"/></svg></div>
+  <div class="cell"><svg class="dot" viewBox="0 0 50 50" role="img" aria-label="黒い丸"><circle cx="25" cy="25" r="25" fill="#000"/></svg></div>
+  <div class="cell"><svg class="dot" viewBox="0 0 50 50" role="img" aria-label="黒い丸"><circle cx="25" cy="25" r="25" fill="#000"/></svg></div>
 </div>
 <div class="ruler" id="ruler"></div>
 <div class="rl">↑ ここが 10 cm（1 cm ごとの目盛り）になっていれば、正しい大きさで刷れています</div>
